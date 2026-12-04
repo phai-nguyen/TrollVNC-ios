@@ -193,11 +193,22 @@ jobs:
         run: |
           bash devkit/gen-managed-plist.sh
 
+      - name: Inspect Interface Builder environment
+        if: matrix.scheme == 'bootstrap'
+        run: |
+          {
+            xcodebuild -showsdks
+            xcrun --sdk iphoneos --find ibtool
+            xcrun --sdk iphoneos ibtool --version
+            xcrun simctl list runtimes
+            xmllint --noout app/TrollVNC/TrollVNC/Base.lproj/LaunchScreen.storyboard
+          } 2>&1 | tee diagnostics/interface-builder.log
+
       - name: Build package (${{ matrix.scheme }})
         timeout-minutes: 45
         run: |
           source devkit/${{ matrix.scheme }}.sh
-          FINALPACKAGE=1 gmake clean package 2>&1 | tee diagnostics/build.log
+          FINALPACKAGE=1 gmake TARGET_XCPRETTY= clean package 2>&1 | tee diagnostics/build.log
 
       - name: Verify TIPA archive
         if: matrix.scheme == 'bootstrap'
