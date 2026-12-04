@@ -208,7 +208,12 @@ jobs:
             test "${#packages[@]}" -eq 1
             tipa="${packages[0]}"
             unzip -tq "$tipa"
-            unzip -Z1 "$tipa" | grep -E '^Payload/[^/]+\.app/Info\.plist
+            unzip -Z1 "$tipa" | grep -E '^Payload/[^/]+\.app/Info\.plist$'
+            shasum -a 256 "$tipa"
+            ls -lh "$tipa"
+          } 2>&1 | tee diagnostics/tipa-validation.log
+
+      - name: Prepare artifacts
         run: |
           # Create directories for artifacts
           mkdir -p artifacts/dsym-${{ matrix.scheme }}
@@ -249,78 +254,6 @@ jobs:
           name: diagnostics-${{ matrix.scheme }}
           path: diagnostics/
           if-no-files-found: warn
-
-  release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release'
-    needs: build
-    runs-on: macos-15
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download all package artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: packages-*
-          path: release-packages
-          merge-multiple: true
-
-      - name: Create release tag
-        id: tag
-        run: |
-          # Read PACKAGE_VERSION from Makefile
-          PACKAGE_VERSION=$(grep 'PACKAGE_VERSION' Makefile | cut -d' ' -f4)
-          TAG_NAME="v$PACKAGE_VERSION"
-          echo "tag_name=$TAG_NAME" >> $GITHUB_OUTPUT
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v1
-        with:
-          tag_name: ${{ steps.tag.outputs.tag_name }}
-          name: Release ${{ steps.tag.outputs.tag_name }}
-          body_path: CHANGELOG.md
-          files: release-packages/**/*
-          draft: false
-          prerelease: false
-
-            shasum -a 256 "$tipa"
-            ls -lh "$tipa"
-          } 2>&1 | tee diagnostics/tipa-validation.log
-
-      - name: Prepare artifacts
-        run: |
-          # Create directories for artifacts
-          mkdir -p artifacts/dsym-${{ matrix.scheme }}
-          mkdir -p artifacts/packages-${{ matrix.scheme }}
-
-          # Copy dSYM files
-          if [ -d ".theos/obj" ]; then
-            find .theos/obj -name "*.dSYM" -exec cp -r {} artifacts/dsym-${{ matrix.scheme }}/ \;
-          fi
-
-          # Copy packages
-          if [ -d "packages" ]; then
-            if [ "${{ matrix.scheme }}" == "bootstrap" ]; then
-              cp -r packages/*.tipa artifacts/packages-${{ matrix.scheme }}/
-            else
-              cp -r packages/*.deb artifacts/packages-${{ matrix.scheme }}/
-            fi
-          fi
-
-      - name: Upload dSYM artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: dsym-${{ matrix.scheme }}
-          path: artifacts/dsym-${{ matrix.scheme }}
-          if-no-files-found: warn
-
-      - name: Upload package artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: packages-${{ matrix.scheme }}
-          path: artifacts/packages-${{ matrix.scheme }}
-          if-no-files-found: error
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/release'
