@@ -399,6 +399,9 @@ NS_INLINE BOOL TVNCIsValidBindHostLiteral(NSString *host) {
         NSString *footerText = [NSString
             stringWithFormat:NSLocalizedStringFromTableInBundle(@"TrollVNC (%@) v%@", @"Localizable", self.bundle, nil),
                              packageScheme, versionString];
+#ifdef THEBOOTSTRAP
+        footerText = [footerText stringByAppendingString:@" · V7 Apply Fix"];
+#endif
         _defaultFooterText = footerText;
     }
     return _defaultFooterText;
@@ -485,7 +488,10 @@ NS_INLINE BOOL TVNCIsValidBindHostLiteral(NSString *host) {
     verified = verified && savedPort == port && savedHTTP == httpPort;
     BOOL enabled = snapshot[@"Enabled"] ? [snapshot[@"Enabled"] boolValue] : YES;
     NSString *reverse = [snapshot[@"ReverseMode"] isKindOfClass:NSString.class] ? snapshot[@"ReverseMode"] : @"none";
-    BOOL reverseActive = ![reverse isEqualToString:@""] && [reverse caseInsensitiveCompare:@"none"] != NSOrderedSame;
+    BOOL reverseConfigured = [reverse caseInsensitiveCompare:@"viewer"] == NSOrderedSame ||
+                             [reverse caseInsensitiveCompare:@"repeater"] == NSOrderedSame;
+    NSLog(@"[V7 Apply] saved=%d synced=%d verified=%d generation=%@ enabled=%d port=%d http=%d reverseModeRecognized=%d",
+          (int)saved, (int)synced, (int)verified, token, (int)enabled, port, httpPort, (int)reverseConfigured);
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (!verified) {
@@ -505,29 +511,40 @@ NS_INLINE BOOL TVNCIsValidBindHostLiteral(NSString *host) {
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                 BOOL confirmed = NO;
                 NSString *lastStatus = nil;
-                // Reverse/repeater modes may intentionally omit the local control socket.
-                if (!reverseActive) {
-                    for (int i = 0; i < 16; i++) {
-                        @autoreleasepool {
-                            lastStatus = TVNCReadApplyStatus();
-                            NSArray<NSString *> *fields = [lastStatus componentsSeparatedByString:@" "];
-                            if (fields.count == 7 && [fields[0] isEqualToString:@"APPLY"] &&
-                                [fields[1] isEqualToString:token] && [fields[3] boolValue] == enabled &&
-                                (!enabled || ([fields[4] intValue] == port && [fields[5] intValue] == httpPort &&
-                                               [fields[6] boolValue]))) {
-                                confirmed = YES;
-                                break;
-                            }
-                            [NSThread sleepForTimeInterval:0.75];
+                // Always ask the actual local server, regardless of the saved ReverseMode.
+                // A configured reverse mode may be ineffective, e.g. without a valid destination.
+                for (int i = 0; i < 16; i++) {
+                    @autoreleasepool {
+                        NSString *reply = TVNCReadApplyStatus();
+                        if (reply.length) lastStatus = reply;
+                        NSArray<NSString *> *fields = [reply componentsSeparatedByString:@" "];
+                        NSLog(@"[V7 Apply] attempt=%d reply=%@", i + 1, reply.length ? reply : @"no response");
+                        if (fields.count == 7 && [fields[0] isEqualToString:@"APPLY"] &&
+                            [fields[1] isEqualToString:token] && [fields[3] boolValue] == enabled &&
+                            [fields[6] isEqualToString:@"1"] &&
+                            (!enabled || ([fields[4] intValue] == port && [fields[5] intValue] == httpPort))) {
+                            confirmed = YES;
+                            break;
                         }
+                        [NSThread sleepForTimeInterval:0.75];
                     }
                 }
                 dispatch_async(dispatch_get_main_queue(), ^{
                     [progress dismissViewControllerAnimated:YES completion:^{
                         NSString *title = confirmed ? @"Apply successful" : @"Apply not confirmed";
-                        NSString *message = confirmed ? @"Server acknowledged the new configuration." :
-                            (reverseActive ? @"Preferences saved; reverse connection mode cannot be confirmed through the local control socket." :
-                             @"Preferences saved, but the server did not acknowledge the new configuration. Check View Logs and try Apply again.");
+                        NSString *message;
+                        if (confirmed) {
+                            message = enabled ? [NSString stringWithFormat:@"Server acknowledged the new configuration.\nVNC: %d\nHTTP: %@", port,
+                                                 httpPort ? [NSString stringWithFormat:@"%d", httpPort] : @"Off"]
+                                              : @"Server acknowledged the new configuration. VNC and HTTP are disabled.";
+                        } else {
+                            message = lastStatus.length ?
+                                [NSString stringWithFormat:@"Preferences saved, but server status did not match the requested configuration.\nLast status: %@\nCheck View Logs.", lastStatus] :
+                                @"Preferences saved, but no local server acknowledgement was received. Check View Logs.";
+                            if (reverseConfigured && !lastStatus.length) {
+                                message = [message stringByAppendingString:@"\nA configured reverse connection may omit the local status socket."];
+                            }
+                        }
                         UIAlertController *result = [UIAlertController alertControllerWithTitle:title message:message
                             preferredStyle:UIAlertControllerStyleAlert];
                         [result addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];

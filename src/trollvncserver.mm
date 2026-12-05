@@ -472,7 +472,7 @@ static void parseDaemonOptions(void) {
         TVLog(@"-daemon: no preferences found for domain com.82flex.trollvnc");
 #ifdef THEBOOTSTRAP
         gEnabled = NO;
-        TVLog(@"V6 Apply: preferences unavailable; VNC/HTTP disabled until configuration is saved");
+        TVLog(@"V7 Apply: preferences unavailable; VNC/HTTP disabled until configuration is saved");
 #endif
         return;
     }
@@ -481,7 +481,7 @@ static void parseDaemonOptions(void) {
     if ([generation isKindOfClass:NSString.class] && [[NSUUID alloc] initWithUUIDString:generation]) {
         gApplyGeneration = generation;
     }
-    TVLog(@"V6 Apply: loaded preferences generation=%@", gApplyGeneration ?: @"none");
+    TVLog(@"V7 Apply: loaded preferences generation=%@", gApplyGeneration ?: @"none");
 #endif
 
     // Strings
@@ -2990,12 +2990,15 @@ void tvCtlHandleConnection(int cfd, struct sockaddr_in caddr) {
         resp = [@"ERR Empty\n" dataUsingEncoding:NSUTF8StringEncoding];
 #ifdef THEBOOTSTRAP
     } else if ([cmd isEqualToString:@"apply-status"]) {
-        BOOL ready = !gEnabled || (gScreen && (gScreen->listenSock >= 0 || gScreen->listen6Sock >= 0) &&
-                                   (gHttpPort == 0 || gScreen->httpSock >= 0));
+        // httpSock is an accepted client socket; use the HTTP listening sockets instead.
+        BOOL vncListening = gScreen && (gScreen->listenSock >= 0 || gScreen->listen6Sock >= 0);
+        BOOL httpListening = gScreen && (gScreen->httpListenSock >= 0 || gScreen->httpListen6Sock >= 0);
+        BOOL ready = !gEnabled || (vncListening && (gHttpPort == 0 || httpListening));
         NSString *status = [NSString stringWithFormat:@"APPLY %@ %d %d %d %d %d\n",
                             gApplyGeneration ?: @"none", getpid(), (int)gEnabled, gPort, gHttpPort, (int)ready];
         resp = [status dataUsingEncoding:NSUTF8StringEncoding];
-        TVLog(@"V6 Apply: status generation=%@ enabled=%d ready=%d", gApplyGeneration ?: @"none", (int)gEnabled, (int)ready);
+        TVLog(@"V7 Apply: status generation=%@ enabled=%d ready=%d port=%d http=%d vncListening=%d httpListening=%d",
+              gApplyGeneration ?: @"none", (int)gEnabled, (int)ready, gPort, gHttpPort, (int)vncListening, (int)httpListening);
 #endif
     } else if ([cmd isEqualToString:@"count"]) {
         NSString *s = [NSString stringWithFormat:@"%d\n", gClientCount];
