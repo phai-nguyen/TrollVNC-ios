@@ -66,6 +66,9 @@
 int gOrientationFixQuad = 0; // 0=0°, 1=90°CW, 2=180°, 3=270°CW
 
 static BOOL gEnabled = YES;
+#ifdef THEBOOTSTRAP
+static NSString *gApplyGeneration = nil;
+#endif
 static int gPort = 5901;
 static int gTvCtlPort = 0;        // port for control connections (0 = disabled)
 static NSString *gBindHost = nil; // optional bind address from CLI/config
@@ -437,7 +440,17 @@ static void parseDaemonOptions(void) {
     }
 
     if (!prefs) {
+#ifdef THEBOOTSTRAP
+        CFPreferencesAppSynchronize(CFSTR("com.82flex.trollvnc"));
+#endif
         prefs = [[NSUserDefaults standardUserDefaults] persistentDomainForName:@"com.82flex.trollvnc"];
+#ifdef THEBOOTSTRAP
+        if (!prefs.count) {
+            CFDictionaryRef values = CFPreferencesCopyMultiple(NULL, CFSTR("com.82flex.trollvnc"),
+                                                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+            prefs = CFBridgingRelease(values);
+        }
+#endif
     }
 
 #if TARGET_IPHONE_SIMULATOR
@@ -455,10 +468,21 @@ static void parseDaemonOptions(void) {
     }
 #endif
 
-    if (!prefs) {
+    if (!prefs.count) {
         TVLog(@"-daemon: no preferences found for domain com.82flex.trollvnc");
+#ifdef THEBOOTSTRAP
+        gEnabled = NO;
+        TVLog(@"V6 Apply: preferences unavailable; VNC/HTTP disabled until configuration is saved");
+#endif
         return;
     }
+#ifdef THEBOOTSTRAP
+    id generation = prefs[@"ApplyGeneration"];
+    if ([generation isKindOfClass:NSString.class] && [[NSUUID alloc] initWithUUIDString:generation]) {
+        gApplyGeneration = generation;
+    }
+    TVLog(@"V6 Apply: loaded preferences generation=%@", gApplyGeneration ?: @"none");
+#endif
 
     // Strings
     NSString *desktopName = [prefs objectForKey:@"DesktopName"];
@@ -2964,6 +2988,15 @@ void tvCtlHandleConnection(int cfd, struct sockaddr_in caddr) {
     BOOL keepOpen = NO;
     if (cmd.length == 0) {
         resp = [@"ERR Empty\n" dataUsingEncoding:NSUTF8StringEncoding];
+#ifdef THEBOOTSTRAP
+    } else if ([cmd isEqualToString:@"apply-status"]) {
+        BOOL ready = !gEnabled || (gScreen && (gScreen->listenSock >= 0 || gScreen->listen6Sock >= 0) &&
+                                   (gHttpPort == 0 || gScreen->httpSock >= 0));
+        NSString *status = [NSString stringWithFormat:@"APPLY %@ %d %d %d %d %d\n",
+                            gApplyGeneration ?: @"none", getpid(), (int)gEnabled, gPort, gHttpPort, (int)ready];
+        resp = [status dataUsingEncoding:NSUTF8StringEncoding];
+        TVLog(@"V6 Apply: status generation=%@ enabled=%d ready=%d", gApplyGeneration ?: @"none", (int)gEnabled, (int)ready);
+#endif
     } else if ([cmd isEqualToString:@"count"]) {
         NSString *s = [NSString stringWithFormat:@"%d\n", gClientCount];
         resp = [s dataUsingEncoding:NSUTF8StringEncoding];
@@ -4185,6 +4218,10 @@ int main(int argc, const char *argv[]) {
 
     /* Do nothing but keep the runloop alive */
     if (!gEnabled) {
+#ifdef THEBOOTSTRAP
+        // Keep only the loopback status socket available while VNC/HTTP are disabled.
+        tvStartControlSocketIfNeeded();
+#endif
         CFRunLoopRun();
         return EXIT_SUCCESS;
     }

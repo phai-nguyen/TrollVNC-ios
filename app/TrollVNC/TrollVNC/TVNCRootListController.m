@@ -28,6 +28,10 @@
 #import <signal.h>
 #import <stdlib.h>
 #import <string.h>
+#import <sys/socket.h>
+#import <netinet/in.h>
+#import <unistd.h>
+#import <errno.h>
 
 #import "StripedTextTableViewController.h"
 #import "TVNCClientListController.h"
@@ -37,6 +41,38 @@
 
 #ifdef THEBOOTSTRAP
 #import "GitHubReleaseUpdater.h"
+#import "Control.h"
+
+static NSString *TVNCReadApplyStatus(void) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return nil;
+    int yes = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
+    struct timeval timeout = {1, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    struct sockaddr_in addr = {0};
+    addr.sin_len = sizeof(addr);
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(kTvDefaultCtlPort);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    NSMutableData *data = [NSMutableData data];
+    const char command[] = "apply-status\n";
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0 &&
+        send(fd, command, sizeof(command) - 1, 0) == sizeof(command) - 1) {
+        char buf[256];
+        while (data.length < 1024) {
+            ssize_t n = recv(fd, buf, sizeof(buf), 0);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) break;
+            [data appendBytes:buf length:(NSUInteger)n];
+            if (memchr(buf, '\n', (size_t)n)) break;
+        }
+    }
+    close(fd);
+    NSString *line = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    return [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
 #endif
 
 NS_INLINE NSString *GetDefaultRouteInterface(void) {
@@ -432,6 +468,80 @@ NS_INLINE BOOL TVNCIsValidBindHostLiteral(NSString *host) {
 
 #pragma mark - Actions
 
+#ifdef THEBOOTSTRAP
+- (void)tvncApplyAndVerifyPort:(int)port httpPort:(int)httpPort {
+    NSString *domain = @"com.82flex.trollvnc";
+    NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:domain];
+    NSString *token = NSUUID.UUID.UUIDString;
+    [defaults synchronize];
+    CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
+    [defaults setObject:token forKey:@"ApplyGeneration"];
+    BOOL saved = [defaults synchronize];
+    BOOL synced = CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
+    NSDictionary *snapshot = [[NSUserDefaults standardUserDefaults] persistentDomainForName:domain];
+    BOOL verified = saved && synced && [snapshot[@"ApplyGeneration"] isEqual:token];
+    int savedPort = snapshot[@"Port"] ? [snapshot[@"Port"] intValue] : 5901;
+    int savedHTTP = snapshot[@"HttpPort"] ? [snapshot[@"HttpPort"] intValue] : 0;
+    verified = verified && savedPort == port && savedHTTP == httpPort;
+    BOOL enabled = snapshot[@"Enabled"] ? [snapshot[@"Enabled"] boolValue] : YES;
+    NSString *reverse = [snapshot[@"ReverseMode"] isKindOfClass:NSString.class] ? snapshot[@"ReverseMode"] : @"none";
+    BOOL reverseActive = ![reverse isEqualToString:@""] && [reverse caseInsensitiveCompare:@"none"] != NSOrderedSame;
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!verified) {
+            UIAlertController *failed = [UIAlertController alertControllerWithTitle:@"Apply failed"
+                message:@"Preferences could not be synchronized or read back. Server was not restarted. Re-enter the settings and try again."
+                preferredStyle:UIAlertControllerStyleAlert];
+            [failed addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:failed animated:YES completion:nil];
+            return;
+        }
+
+        UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Applying…"
+            message:@"Waiting for the server to confirm the saved configuration."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [self presentViewController:progress animated:YES completion:^{
+            TVNCRestartVNCService();
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                BOOL confirmed = NO;
+                NSString *lastStatus = nil;
+                // Reverse/repeater modes may intentionally omit the local control socket.
+                if (!reverseActive) {
+                    for (int i = 0; i < 16; i++) {
+                        @autoreleasepool {
+                            lastStatus = TVNCReadApplyStatus();
+                            NSArray<NSString *> *fields = [lastStatus componentsSeparatedByString:@" "];
+                            if (fields.count == 7 && [fields[0] isEqualToString:@"APPLY"] &&
+                                [fields[1] isEqualToString:token] && [fields[3] boolValue] == enabled &&
+                                (!enabled || ([fields[4] intValue] == port && [fields[5] intValue] == httpPort &&
+                                               [fields[6] boolValue]))) {
+                                confirmed = YES;
+                                break;
+                            }
+                            [NSThread sleepForTimeInterval:0.75];
+                        }
+                    }
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [progress dismissViewControllerAnimated:YES completion:^{
+                        NSString *title = confirmed ? @"Apply successful" : @"Apply not confirmed";
+                        NSString *message = confirmed ? @"Server acknowledged the new configuration." :
+                            (reverseActive ? @"Preferences saved; reverse connection mode cannot be confirmed through the local control socket." :
+                             @"Preferences saved, but the server did not acknowledge the new configuration. Check View Logs and try Apply again.");
+                        UIAlertController *result = [UIAlertController alertControllerWithTitle:title message:message
+                            preferredStyle:UIAlertControllerStyleAlert];
+                        [result addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                        [self.notificationGenerator notificationOccurred:confirmed ? UINotificationFeedbackTypeSuccess : UINotificationFeedbackTypeWarning];
+                        [self updateFirstGroupAndReload:YES];
+                        [self presentViewController:result animated:YES completion:nil];
+                    }];
+                });
+            });
+        }];
+    });
+}
+#endif
+
 - (void)applyChanges {
     // Resign first responder status
     [self.view endEditing:YES];
@@ -527,10 +637,14 @@ NS_INLINE BOOL TVNCIsValidBindHostLiteral(NSString *host) {
     [alert addAction:[UIAlertAction actionWithTitle:restart
                                               style:UIAlertActionStyleDestructive
                                             handler:^(UIAlertAction *_Nonnull action) {
+#ifdef THEBOOTSTRAP
+                                                [weakSelf tvncApplyAndVerifyPort:port httpPort:httpPort];
+#else
                                                 TVNCRestartVNCService();
                                                 [weakSelf.notificationGenerator
                                                     notificationOccurred:UINotificationFeedbackTypeSuccess];
                                                 [weakSelf.view endEditing:YES];
+#endif
                                             }]];
 
     [self presentViewController:alert animated:YES completion:nil];
