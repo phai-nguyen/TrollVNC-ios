@@ -52,6 +52,9 @@
 #import "PSAssistiveTouchSettingsDetail.h"
 #import "STHIDEventGenerator.h"
 #import "ScreenCapturer.h"
+#ifdef THEBOOTSTRAP
+#import "H264EncoderProbe.h"
+#endif
 
 #define LocalizedString(key, comment, bundle, table)                                                                   \
     (NSLocalizedStringFromTableInBundle((key), (table), (bundle), (comment)) ?: (key))
@@ -1872,6 +1875,13 @@ static void handleFramebuffer(CMSampleBufferRef sampleBuffer) {
     CFAbsoluteTime __tv_tUnlock1 = CFAbsoluteTimeGetCurrent();
     CFTimeInterval __tv_msUnlock = (__tv_tUnlock1 - __tv_tUnlock0) * 1000.0;
     TVLogVerbose(@"unlock pixel buffer took %.3f ms", __tv_msUnlock);
+#endif
+
+#ifdef THEBOOTSTRAP
+    // Probe copies the completed BGRA back buffer before the normal RFB swap.
+    // No H.264 data is sent or persisted; RFB remains the sole transport.
+    if (gBytesPerPixel == 4)
+        TVH264ProbeSubmit((const uint8_t *)dstBuf.data, (int)dstBuf.width, (int)dstBuf.height, dstBuf.rowBytes);
 #endif
 
     // Publish every captured change. LibVNCServer coalesces pending client regions;

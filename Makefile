@@ -26,6 +26,10 @@ trollvncserver_FILES += src/trollvncserver.mm
 trollvncserver_FILES += src/BulletinManager.mm
 trollvncserver_FILES += src/ClipboardManager.mm
 trollvncserver_FILES += src/ScreenCapturer.mm
+ifeq ($(THEBOOTSTRAP),1)
+trollvncserver_FILES += src/H264EncoderProbe.mm
+trollvncserver_FRAMEWORKS += VideoToolbox
+endif
 trollvncserver_FILES += src/STHIDEventGenerator.mm
 trollvncserver_FILES += src/OhMyJetsam.mm
 
