@@ -1,0 +1,50 @@
+name: Build V9 Live Cast
+on:
+  push:
+    branches: [main]
+    paths: ["live-cast/**", ".github/workflows/v9-live-cast.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: live-cast
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "16.4"
+      - name: Generate Xcode project
+        run: |
+          mkdir -p diagnostics
+          brew install xcodegen
+          xcodegen generate
+      - name: Build unsigned foreground sender
+        run: |
+          set -o pipefail
+          xcodebuild -project TrollVNCV9Live.xcodeproj -scheme TrollVNCV9Live -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | tee diagnostics/build.log
+      - name: Verify and package
+        run: |
+          mkdir -p Payload artifacts
+          cp -R build/Build/Products/Release-iphoneos/TrollVNCV9Live.app Payload/
+          app=Payload/TrollVNCV9Live.app
+          plutil -lint "$app/Info.plist"
+          xcrun lipo "$app/TrollVNCV9Live" -verify_arch arm64
+          ditto -c -k --keepParent Payload artifacts/TrollVNC-V9-Live-Cast.ipa
+          unzip -tq artifacts/TrollVNC-V9-Live-Cast.ipa
+          shasum -a 256 artifacts/*.ipa | tee diagnostics/sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TrollVNC-V9-Live-Cast
+          path: live-cast/artifacts/*.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v9-live-diagnostics
+          path: live-cast/diagnostics/
+          if-no-files-found: warn
