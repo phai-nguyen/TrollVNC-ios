@@ -6,10 +6,12 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <CoreImage/CoreImage.h>
+#import <Accelerate/Accelerate.h>
+#include <math.h>
 #include <string.h>
 #include <stdint.h>
 
-static NSString *const Service=@"tvnc-v9-live1";
+static NSString *const Service=@"tvnc-v9-live2";
 static void put32(NSMutableData *d,uint32_t n){uint8_t b[]={n>>24,n>>16,n>>8,n};[d appendBytes:b length:4];}
 static BOOL get32(NSData *d,NSUInteger *p,uint32_t *n){
     if(*p>d.length||d.length-*p<4)return NO;
@@ -42,6 +44,9 @@ static BOOL validAU(NSData *d,BOOL first){
 @property(nonatomic,strong) NSData *sps,*pps,*au;
 @property(nonatomic,strong) CIContext *ci;
 @property(nonatomic) double resizeMs,encodeMs,packMs;
+@property(nonatomic) int targetFPS;
+@property(nonatomic) BOOL preferVImage,usedVImage;
+@property(nonatomic,strong) CIImage *black;
 @property(nonatomic,copy) NSString *error;
 - (BOOL)prepare;
 - (BOOL)encode:(CVPixelBufferRef)source pts:(CMTime)pts first:(BOOL)first;
@@ -62,7 +67,7 @@ static BOOL validAU(NSData *d,BOOL first){
     NSDictionary *attrs=@{(__bridge NSString*)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),(__bridge NSString*)kCVPixelBufferWidthKey:@628,(__bridge NSString*)kCVPixelBufferHeightKey:@1116,(__bridge NSString*)kCVPixelBufferIOSurfacePropertiesKey:@{}};
     OSStatus st=VTCompressionSessionCreate(kCFAllocatorDefault,628,1116,kCMVideoCodecType_H264,NULL,(__bridge CFDictionaryRef)attrs,NULL,encoded,&_encoded,&_encoder);
     if(st!=noErr||!_encoder){_error=[NSString stringWithFormat:@"encoder-create=%d",(int)st];return NO;}
-    NSDictionary *props=@{(__bridge NSString*)kVTCompressionPropertyKey_RealTime:@YES,(__bridge NSString*)kVTCompressionPropertyKey_AllowFrameReordering:@NO,(__bridge NSString*)kVTCompressionPropertyKey_ProfileLevel:(__bridge NSString*)kVTProfileLevel_H264_Baseline_AutoLevel,(__bridge NSString*)kVTCompressionPropertyKey_AverageBitRate:@3000000,(__bridge NSString*)kVTCompressionPropertyKey_ExpectedFrameRate:@30,(__bridge NSString*)kVTCompressionPropertyKey_MaxKeyFrameInterval:@30,(__bridge NSString*)kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration:@1};
+    NSDictionary *props=@{(__bridge NSString*)kVTCompressionPropertyKey_RealTime:@YES,(__bridge NSString*)kVTCompressionPropertyKey_AllowFrameReordering:@NO,(__bridge NSString*)kVTCompressionPropertyKey_ProfileLevel:(__bridge NSString*)kVTProfileLevel_H264_Baseline_AutoLevel,(__bridge NSString*)kVTCompressionPropertyKey_AverageBitRate:@3000000,(__bridge NSString*)kVTCompressionPropertyKey_ExpectedFrameRate:@(_targetFPS),(__bridge NSString*)kVTCompressionPropertyKey_MaxKeyFrameInterval:@(_targetFPS),(__bridge NSString*)kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration:@1};
     for(NSString *key in props){
         st=VTSessionSetProperty(_encoder,(__bridge CFStringRef)key,(__bridge CFTypeRef)props[key]);
         if(st!=noErr){_error=[NSString stringWithFormat:@"property %@=%d",key,(int)st];return NO;}
@@ -72,6 +77,7 @@ static BOOL validAU(NSData *d,BOOL first){
     NSDictionary *poolAttrs=@{(__bridge NSString*)kCVPixelBufferPoolMinimumBufferCountKey:@2};
     CVReturn cv=CVPixelBufferPoolCreate(kCFAllocatorDefault,(__bridge CFDictionaryRef)poolAttrs,(__bridge CFDictionaryRef)attrs,&_pool);
     _ci=[CIContext contextWithOptions:nil];_colorSpace=CGColorSpaceCreateDeviceRGB();
+    _black=[[CIImage imageWithColor:[CIColor colorWithRed:0 green:0 blue:0 alpha:1]] imageByCroppingToRect:CGRectMake(0,0,628,1116)];
     if(cv!=kCVReturnSuccess||!_pool||!_ci||!_colorSpace){_error=@"pool/context";return NO;}
     return YES;
 }
@@ -115,20 +121,34 @@ static BOOL validAU(NSData *d,BOOL first){
     NSDictionary *aux=@{(__bridge NSString*)kCVPixelBufferPoolAllocationThresholdKey:@3};
     CVReturn cv=CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(kCFAllocatorDefault,_pool,(__bridge CFDictionaryRef)aux,&pb);
     if(cv!=kCVReturnSuccess||!pb){if(pb)CFRelease(pb);_error=[NSString stringWithFormat:@"pool=%d",(int)cv];return NO;}
+    _usedVImage=NO;
+    // Experimental CPU resize only for matching aspect and BGRA; preserve CI letterbox fallback.
+    if(_preferVImage && CVPixelBufferGetPixelFormatType(source)==kCVPixelFormatType_32BGRA &&
+       fabs((double)sw/sh-628.0/1116.0)<0.001 &&
+       CVPixelBufferLockBaseAddress(source,kCVPixelBufferLock_ReadOnly)==kCVReturnSuccess){
+        if(CVPixelBufferLockBaseAddress(pb,0)==kCVReturnSuccess){
+            vImage_Buffer src={CVPixelBufferGetBaseAddress(source),sh,sw,CVPixelBufferGetBytesPerRow(source)};
+            vImage_Buffer dst={CVPixelBufferGetBaseAddress(pb),1116,628,CVPixelBufferGetBytesPerRow(pb)};
+            if(src.data&&dst.data)_usedVImage=vImageScale_ARGB8888(&src,&dst,NULL,kvImageNoFlags)==kvImageNoError;
+            CVPixelBufferUnlockBaseAddress(pb,0);
+        }
+        CVPixelBufferUnlockBaseAddress(source,kCVPixelBufferLock_ReadOnly);
+    }
+    if(!_usedVImage){
     CIImage *image=[CIImage imageWithCVPixelBuffer:source];
     CGRect rect=CGRectMake(0,0,628,1116);
     CGFloat scale=MIN(628.0/sw,1116.0/sh);
     image=[image imageByApplyingTransform:CGAffineTransformMakeScale(scale,scale)];
     CGRect e=image.extent;
     image=[image imageByApplyingTransform:CGAffineTransformMakeTranslation((628-e.size.width)/2-e.origin.x,(1116-e.size.height)/2-e.origin.y)];
-    CIImage *black=[[CIImage imageWithColor:[CIColor colorWithRed:0 green:0 blue:0 alpha:1]] imageByCroppingToRect:rect];
-    [_ci render:[[image imageByCompositingOverImage:black] imageByCroppingToRect:rect] toCVPixelBuffer:pb bounds:rect colorSpace:_colorSpace];
+    [_ci render:[[image imageByCompositingOverImage:_black] imageByCroppingToRect:rect] toCVPixelBuffer:pb bounds:rect colorSpace:_colorSpace];
+    }
     _resizeMs=(NSProcessInfo.processInfo.systemUptime-begin)*1000;
     if(_encoded.sample){CFRelease(_encoded.sample);_encoded.sample=NULL;}_encoded.status=noErr;
     begin=NSProcessInfo.processInfo.systemUptime;
     VTEncodeInfoFlags flags=0;
     NSDictionary *opts=first?@{(__bridge NSString*)kVTEncodeFrameOptionKey_ForceKeyFrame:@YES}:nil;
-    OSStatus st=VTCompressionSessionEncodeFrame(_encoder,pb,pts,CMTimeMake(1,30),(__bridge CFDictionaryRef)opts,NULL,&flags);
+    OSStatus st=VTCompressionSessionEncodeFrame(_encoder,pb,pts,CMTimeMake(1,_targetFPS),(__bridge CFDictionaryRef)opts,NULL,&flags);
     OSStatus drain=st==noErr?VTCompressionSessionCompleteFrames(_encoder,kCMTimeInvalid):st;
     CVPixelBufferRelease(pb);
     _encodeMs=(NSProcessInfo.processInfo.systemUptime-begin)*1000;
@@ -155,7 +175,11 @@ static BOOL validAU(NSData *d,BOOL first){
 @property(nonatomic,strong) UILabel *shareIndicator,*demoLabel;
 @property(nonatomic) BOOL encoding;
 @property(nonatomic) double resizeSum,resizeMax,packSum;
-@property(nonatomic) unsigned captureSeen,captureSlotDropped;
+@property(nonatomic) unsigned captureSeen,captureSlotDropped,vImageFrames,ciFrames,ackFrames;
+@property(nonatomic) int targetFPS;
+@property(nonatomic,strong) UISegmentedControl *fpsControl,*resizeControl;
+@property(nonatomic) double sendSum,sendMax;
+@property(nonatomic) BOOL preferVImage;
 @property(nonatomic) NSUInteger captureGeneration;
 @property(nonatomic) NSTimeInterval captureStart,firstAck;
 @property(nonatomic) BOOL captureStarting,captureStopping;
@@ -175,8 +199,8 @@ static BOOL validAU(NSData *d,BOOL first){
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];[b.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;return b;
 }
 - (void)viewDidLoad{
-    [super viewDidLoad];self.view.backgroundColor=UIColor.systemBackgroundColor;self.title=@"V9-L.1 Live Cast";
-    UILabel *title=[UILabel new];title.text=@"TrollVNC V9-L.1 · Live Cast";title.font=[UIFont boldSystemFontOfSize:26];title.numberOfLines=0;
+    [super viewDidLoad];self.view.backgroundColor=UIColor.systemBackgroundColor;self.title=@"V9-L.2 Live Cast";
+    UILabel *title=[UILabel new];title.text=@"TrollVNC V9-L.2 · Live Cast";title.font=[UIFont boldSystemFontOfSize:26];title.numberOfLines=0;
     UILabel *note=[UILabel new];note.text=@"Chia sẻ hình ảnh ứng dụng này qua ReplayKit sau khi anh cho phép. Không thu âm, không điều khiển, không chia sẻ ngoài ứng dụng. Dừng khi rời ứng dụng hoặc tối đa 60 giây.";note.numberOfLines=0;
     _status=[UILabel new];_status.numberOfLines=0;_status.text=@"Chưa ghép nối";
     _pairButton=[self button:@"Ghép nối Receiver" action:@selector(pair)];
@@ -187,14 +211,16 @@ static BOOL validAU(NSData *d,BOOL first){
     _shareIndicator=[UILabel new];_shareIndicator.text=@"● CHƯA CHIA SẺ";_shareIndicator.textColor=UIColor.secondaryLabelColor;
     _demoLabel=[UILabel new];_demoLabel.text=@"Kéo thanh trượt để kiểm tra chuyển động";_demoLabel.textAlignment=NSTextAlignmentCenter;_demoLabel.numberOfLines=0;_demoLabel.backgroundColor=UIColor.systemTealColor;_demoLabel.textColor=UIColor.blackColor;[_demoLabel.heightAnchor constraintEqualToConstant:100].active=YES;
     UISlider *slider=[UISlider new];[slider addTarget:self action:@selector(moveDemo:) forControlEvents:UIControlEventValueChanged];
-    UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:@[title,note,_shareIndicator,_status,_pairButton,_startButton,_stopButton,_demoLabel,slider,export,_logView]];
+    _fpsControl=[[UISegmentedControl alloc]initWithItems:@[@"15 FPS",@"30 FPS"]];_fpsControl.selectedSegmentIndex=1;
+    _resizeControl=[[UISegmentedControl alloc]initWithItems:@[@"CoreImage",@"vImage thử nghiệm"]];_resizeControl.selectedSegmentIndex=0;
+    UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:@[title,note,_shareIndicator,_status,_fpsControl,_resizeControl,_pairButton,_startButton,_stopButton,_demoLabel,slider,export,_logView]];
     stack.axis=UILayoutConstraintAxisVertical;stack.spacing=12;stack.translatesAutoresizingMaskIntoConstraints=NO;
     UIScrollView *scroll=[UIScrollView new];scroll.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:scroll];[scroll addSubview:stack];
     UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[[scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],[scroll.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],[scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],[scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],[stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:16],[stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-16],[stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:16],[stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-16],[stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32]]];
     [[NSNotificationCenter defaultCenter]addObserver:self selector:@selector(background:) name:UIApplicationDidEnterBackgroundNotification object:nil];
     _codecQueue=dispatch_queue_create("vn.phai.v9live.codec",DISPATCH_QUEUE_SERIAL);
-    [self line:@"V9L1 BEGIN foreground-app-only encryption=required worker=serial pool=3"];
+    [self line:@"V9L2 BEGIN foreground-app-only encryption=required worker=serial pool=3"];
 }
 - (void)line:(NSString*)s{
     NSString *line=[NSString stringWithFormat:@"%.3f %@\n",NSProcessInfo.processInfo.systemUptime,s];
@@ -209,7 +235,7 @@ static BOOL validAU(NSData *d,BOOL first){
 - (void)processFrame:(CVPixelBufferRef)source generation:(NSUInteger)gen{
     if(gen!=_generation||!_active||_captureStarting||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
-    if(_encoding||_awaiting||_pendingAU||(_lastCapture&&now-_lastCapture<1.0/30-.001)){_skippedBusy++;return;}
+    if(_encoding||_awaiting||_pendingAU||(_lastCapture&&now-_lastCapture<1.0/_targetFPS-.001)){_skippedBusy++;return;}
     _lastCapture=now;
     LiveCodec *codec=_codec;if(!codec)return;
     BOOL first=_seq==0;CMTime pts=CMTimeMakeWithSeconds(now-_captureStart,1000000);
@@ -219,7 +245,7 @@ static BOOL validAU(NSData *d,BOOL first){
         @autoreleasepool{
             BOOL ok=[codec encode:source pts:pts first:first];CVPixelBufferRelease(source);
             NSData *au=codec.au,*sps=codec.sps,*pps=codec.pps;
-            double resize=codec.resizeMs,encode=codec.encodeMs,pack=codec.packMs;
+            double resize=codec.resizeMs,encode=codec.encodeMs,pack=codec.packMs;BOOL usedVImage=codec.usedVImage;
             NSString *error=codec.error;
             dispatch_async(dispatch_get_main_queue(),^{
                 if(gen!=self.generation||!self.active)return;
@@ -228,8 +254,8 @@ static BOOL validAU(NSData *d,BOOL first){
                 if(!ok){[self line:error?:@"codec-failed"];[self reset:@"encode-failed"];return;}
                 self.sps=sps;self.pps=pps;self.pendingAU=au;
                 self.encodedCount++;self.encodeSum+=encode;self.encodeMax=MAX(self.encodeMax,encode);
-                self.resizeSum+=resize;self.resizeMax=MAX(self.resizeMax,resize);self.packSum+=pack;
-                if(self.encodedCount==1||self.encodedCount%60==0)[self line:[NSString stringWithFormat:@"stage frame=%u resizeMs=%.2f encodeMs=%.2f packMs=%.2f",self.encodedCount,resize,encode,pack]];
+                self.resizeSum+=resize;self.resizeMax=MAX(self.resizeMax,resize);self.packSum+=pack;if(usedVImage)self.vImageFrames++;else self.ciFrames++;
+                if(self.encodedCount==1||self.encodedCount%60==0)[self line:[NSString stringWithFormat:@"stage frame=%u resizeMs=%.2f encodeMs=%.2f packMs=%.2f resizePath=%@",self.encodedCount,resize,encode,pack,usedVImage?@"vImage":@"CI"]];
                 [self sendNext];
             });
         }
@@ -247,7 +273,7 @@ static BOOL validAU(NSData *d,BOOL first){
 - (void)pair{
     [self reset:@"new-pair"];
     if(_captureStarting||_captureStopping)return;
-    NSString *name=[@"V9-L1-" stringByAppendingString:[NSUUID.UUID.UUIDString substringToIndex:6]];
+    NSString *name=[@"V9-L2-" stringByAppendingString:[NSUUID.UUID.UUIDString substringToIndex:6]];
     _peer=[[MCPeerID alloc]initWithDisplayName:name];
     _session=[[MCSession alloc]initWithPeer:_peer securityIdentity:nil encryptionPreference:MCEncryptionRequired];
     _session.delegate=self;
@@ -275,6 +301,8 @@ static BOOL validAU(NSData *d,BOOL first){
     unsigned seen=0,slotDrops=0;
     @synchronized(self){seen=_captureSeen;slotDrops=_captureSlotDropped;_captureGeneration=0;}
     if(wasActive)[self line:[NSString stringWithFormat:@"LIVE summary encoded=%u acked=%u captureSeen=%u captureSlotDropped=%u skippedBeforeEncode=%u avgResizeMs=%.2f maxResizeMs=%.2f avgEncodeMs=%.2f maxEncodeMs=%.2f avgPackMs=%.2f",_encodedCount,_ackedCount,seen,slotDrops,_skippedBusy,_encodedCount?_resizeSum/_encodedCount:0,_resizeMax,_encodedCount?_encodeSum/_encodedCount:0,_encodeMax,_encodedCount?_packSum/_encodedCount:0]];
+    if(wasActive)[self line:[NSString stringWithFormat:@"PROFILE targetFPS=%d vImageFrames=%u ciFrames=%u ackFrames=%u avgSendCallMs=%.2f maxSendCallMs=%.2f",_targetFPS,_vImageFrames,_ciFrames,_ackFrames,_ackFrames?_sendSum/_ackFrames:0,_sendMax]];
+    _fpsControl.enabled=YES;_resizeControl.enabled=YES;
     _pendingAU=nil;_sps=nil;_pps=nil;_encoding=NO;_codec=nil;[self stopRecorder];
     MCSession *old=_session;_session=nil;_target=nil;old.delegate=nil;[old disconnect];
     _status.text=[@"Đã dừng · " stringByAppendingString:reason];[self line:[@"stop " stringByAppendingString:reason]];
@@ -287,7 +315,11 @@ static BOOL validAU(NSData *d,BOOL first){
     if(!rec.available||rec.recording){[self reset:@"replaykit-unavailable"];return;}
     _active=YES;_awaiting=NO;_generation++;_seq=0;_started=NSProcessInfo.processInfo.systemUptime;_sumAck=0;_maxAck=0;_payloadBytes=0;_encodedCount=0;_skippedBusy=0;_ackedCount=0;_encodeSum=0;_encodeMax=0;_lastCapture=0;_encoding=NO;_resizeSum=0;_resizeMax=0;_packSum=0;_firstAck=0;_captureStart=0;
     _startButton.enabled=NO;_pairButton.enabled=NO;_status.text=@"Đang yêu cầu ReplayKit…";
-    _codec=[LiveCodec new];
+    _targetFPS=_fpsControl.selectedSegmentIndex==0?15:30;
+    _preferVImage=_resizeControl.selectedSegmentIndex==1;
+    _vImageFrames=0;_ciFrames=0;_ackFrames=0;_sendSum=0;_sendMax=0;
+    _fpsControl.enabled=NO;_resizeControl.enabled=NO;
+    _codec=[LiveCodec new];_codec.targetFPS=_targetFPS;_codec.preferVImage=_preferVImage;
     if(![_codec prepare]){[self line:_codec.error?:@"encoder-setup"];[self reset:@"encoder-setup"];return;}
     [self line:@"encoder prepared hardwareActive=unknown pool=3"];
     rec.microphoneEnabled=NO;rec.cameraEnabled=NO;
@@ -320,7 +352,7 @@ static BOOL validAU(NSData *d,BOOL first){
     if(!_active||_awaiting||_seq>600||!_pendingAU||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     NSMutableData *msg=[NSMutableData data];
     if(_seq==0){
-        [msg appendBytes:"TV9C" length:4];put32(msg,0);put32(msg,628);put32(msg,1116);put32(msg,30);put32(msg,600);putField(msg,_sps);putField(msg,_pps);
+        [msg appendBytes:"TV9C" length:4];put32(msg,0);put32(msg,628);put32(msg,1116);put32(msg,(uint32_t)_targetFPS);put32(msg,600);putField(msg,_sps);putField(msg,_pps);
     }else{
         NSData *au=_pendingAU;[msg appendBytes:"TV9F" length:4];put32(msg,_seq);putField(msg,au);
     }
@@ -329,6 +361,7 @@ static BOOL validAU(NSData *d,BOOL first){
     if(![_session sendData:msg toPeers:@[_target] withMode:MCSessionSendDataReliable error:&error]){
         [self line:[NSString stringWithFormat:@"send error=%@",error.localizedDescription?:@"unknown"]];[self reset:@"send-failed"];return;
     }
+    if(_seq>0){double callMs=(NSProcessInfo.processInfo.systemUptime-_sentAt)*1000;_sendSum+=callMs;_sendMax=MAX(_sendMax,callMs);_ackFrames++;}
     _payloadBytes+=msg.length;
     NSUInteger gen=_generation;uint32_t seq=_seq;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),dispatch_get_main_queue(),^{

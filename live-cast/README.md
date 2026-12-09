@@ -4,3 +4,6 @@ Separate ordinary IPA, bundle vn.phai.trollvnc.v9live; V9-P and daemon V8.2 unch
 
 ## V9-L.1
 Foreground-only consent boundary unchanged. Separate service tvnc-v9-live1 requires Receiver v0.2.1. 600 frames or 60 seconds. Per-session codec instance retained by serial worker; reset detaches it, stale results discarded by generation and active state. Bounded pool (threshold 3), explicit capture callback and slot-drop counters, separate resize/encode/pack timings, steady ACK FPS. One frame outstanding remains by design; no network window change. Capture callback slot and worker remain bounded, no dependent frame drop. UI preview and network performance still require device validation. Existing V9-P and V8.2 unaffected.
+
+## V9-L.2
+Foreground consent and single-outstanding ACK unchanged; new service tvnc-v9-live2, receiver v0.2.2 required. 15/30 target FPS chosen before session. Default CI baseline, optional experimental vImage CPU scaler for BGRA with matching aspect only, otherwise CI fallback; cached black CI image. Compare in same conditions, log actual resize path, frame counts and local sendData call time (not RTT or wire latency). 600 frames or 60 seconds unchanged. No new capture scope, remote input or background operation. Build/device validation pending.
