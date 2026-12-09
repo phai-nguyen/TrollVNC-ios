@@ -42,6 +42,7 @@
 #ifdef THEBOOTSTRAP
 #import "GitHubReleaseUpdater.h"
 #import "Control.h"
+#import "TV10CodecLab.inc"
 
 static NSString *TVNCReadApplyStatus(void) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -346,6 +347,11 @@ NS_INLINE BOOL TVNCIsValidBindHostLiteral(NSString *host) {
     if (isApp || isPad) {
         self.navigationItem.leftBarButtonItem = clientsItem;
         self.navigationItem.rightBarButtonItem = applyItem;
+#ifdef THEBOOTSTRAP
+        UIBarButtonItem *labItem = [[UIBarButtonItem alloc] initWithTitle:@"Codec" style:UIBarButtonItemStylePlain target:self action:@selector(showCodecLab)];
+        labItem.tintColor = _primaryColor;
+        self.navigationItem.rightBarButtonItems = @[applyItem,labItem];
+#endif
     } else {
         self.navigationItem.rightBarButtonItems = @[
             applyItem,
@@ -372,6 +378,12 @@ NS_INLINE BOOL TVNCIsValidBindHostLiteral(NSString *host) {
 
     [self updateFirstGroupAndReload:YES];
 }
+
+#ifdef THEBOOTSTRAP
+- (void)showCodecLab {
+    [self.navigationController pushViewController:[TV10CodecLab new] animated:YES];
+}
+#endif
 
 - (void)showClients {
     TVNCClientListController *vc = [[TVNCClientListController alloc] init];
@@ -400,7 +412,7 @@ NS_INLINE BOOL TVNCIsValidBindHostLiteral(NSString *host) {
             stringWithFormat:NSLocalizedStringFromTableInBundle(@"TrollVNC (%@) v%@", @"Localizable", self.bundle, nil),
                              packageScheme, versionString];
 #ifdef THEBOOTSTRAP
-        footerText = [footerText stringByAppendingString:@" · V8.2 H264 Probe"];
+        footerText = [footerText stringByAppendingString:@" · V10.0 Codec Lab (RFB unchanged)"];
 #endif
         _defaultFooterText = footerText;
     }
