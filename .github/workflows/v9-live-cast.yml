@@ -34,12 +34,12 @@ jobs:
           app=Payload/TrollVNCV9Live.app
           plutil -lint "$app/Info.plist"
           xcrun lipo "$app/TrollVNCV9Live" -verify_arch arm64
-          ditto -c -k --keepParent Payload artifacts/TrollVNC-V9-Live-Cast.ipa
-          unzip -tq artifacts/TrollVNC-V9-Live-Cast.ipa
+          ditto -c -k --keepParent Payload artifacts/TrollVNC-V9-L1-Live-Cast.ipa
+          unzip -tq artifacts/TrollVNC-V9-L1-Live-Cast.ipa
           shasum -a 256 artifacts/*.ipa | tee diagnostics/sha256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: TrollVNC-V9-Live-Cast
+          name: TrollVNC-V9-L1-Live-Cast
           path: live-cast/artifacts/*.ipa
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

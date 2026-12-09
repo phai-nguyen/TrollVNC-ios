@@ -16,12 +16,12 @@ targets:
     info:
       path: Generated/Info.plist
       properties:
-        CFBundleDisplayName: TrollVNC V9 Live
-        CFBundleShortVersionString: "0.9.0"
-        CFBundleVersion: "1"
+        CFBundleDisplayName: TrollVNC V9 L.1
+        CFBundleShortVersionString: "0.9.1"
+        CFBundleVersion: "2"
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Chia sẻ hình ảnh ứng dụng tới thiết bị được chọn trong phiên thử nghiệm.
-        NSBonjourServices: ["_tvnc-v9-live._tcp"]
+        NSBonjourServices: ["_tvnc-v9-live1._tcp"]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
     settings:
       base:
