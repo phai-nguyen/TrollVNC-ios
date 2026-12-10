@@ -207,13 +207,13 @@ static void tv102ServerRejected(void *context,unsigned attempt,const char *error
             BOOL pass=[reason isEqualToString:@"complete"]&&updates==TV102_UPDATES&&frames==120&&
                 [fixtureHash isEqualToString:@TV101_FIXTURE_SHA]&&[streamHash isEqualToString:@TV101_STREAM_SHA];
             if(!pass&&[reason isEqualToString:@"complete"])reason=@"count-or-hash";
-            BOOL cancelled=self.cancelled;
+            BOOL wasCancelled=self.cancelled;
             log([NSString stringWithFormat:@"SUMMARY result=%@ reason=%@ sent=%u/120 updates=%u fixtureBytes=%lu bitstreamBytes=%lu fixtureSHA256=%@ bitstreamSHA256=%@ elapsed=%.3fs protection=%@",
-                pass?@"PASS":cancelled?@"CANCELLED":@"FAIL",reason,frames,updates,(unsigned long)sent.length,(unsigned long)stream.length,fixtureHash,streamHash,NSProcessInfo.processInfo.systemUptime-began,secure?@"TLS1.2-PSK":@"none"]);
+                pass?@"PASS":wasCancelled?@"CANCELLED":@"FAIL",reason,frames,updates,(unsigned long)sent.length,(unsigned long)stream.length,fixtureHash,streamHash,NSProcessInfo.processInfo.systemUptime-began,secure?@"TLS1.2-PSK":@"none"]);
             dispatch_async(dispatch_get_main_queue(),^{
                 self.running=NO;self.startButton.enabled=YES;self.portField.enabled=YES;self.transportMode.enabled=YES;self.passwordView.text=@"Phiên đã kết thúc. Mật khẩu TLS cũ không còn dùng được.";
                 if([reason isEqualToString:@"port-in-use"])self.statusLabel.text=@"Cổng đang được dùng. Chọn cổng khác rồi thử lại.";
-                else self.statusLabel.text=[NSString stringWithFormat:@"%@ · %u/120 khung đã gửi",pass?@"PASS":cancelled?@"Đã dừng":@"FAIL",frames];
+                else self.statusLabel.text=[NSString stringWithFormat:@"%@ · %u/120 khung đã gửi",pass?@"PASS":wasCancelled?@"Đã dừng":@"FAIL",frames];
             });
         }
     });
