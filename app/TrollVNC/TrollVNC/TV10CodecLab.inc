@@ -5,6 +5,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <stdint.h>
 #import <math.h>
+#import "TV101Offline.inc"
 typedef struct { unsigned count,failed; uint64_t bytes; BOOL firstIDR,sets; } TV10Stats;
 static void tv10Output(void *ref,void *frame,OSStatus status,VTEncodeInfoFlags flags,CMSampleBufferRef sample){
     TV10Stats *s=ref;
@@ -27,7 +28,7 @@ static void tv10Output(void *ref,void *frame,OSStatus status,VTEncodeInfoFlags f
 }
 @interface TV10CodecLab : UIViewController
 @property(nonatomic,strong) UITextView *output;
-@property(nonatomic,strong) UIButton *runButton;
+@property(nonatomic,strong) UIButton *runButton,*fixtureButton;
 @property(atomic) BOOL cancelled;
 @property(nonatomic) BOOL running;
 @end
@@ -36,26 +37,41 @@ static void tv10Output(void *ref,void *frame,OSStatus status,VTEncodeInfoFlags f
     UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];[b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];[b.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;return b;
 }
 - (void)viewDidLoad{
-    [super viewDidLoad];self.title=@"V10 · Kiểm thử video";self.view.backgroundColor=UIColor.systemBackgroundColor;
+    [super viewDidLoad];self.title=@"V10.1 · Kiểm thử video";self.view.backgroundColor=UIColor.systemBackgroundColor;
     UILabel *note=[UILabel new];note.numberOfLines=0;note.text=@"Kiểm thử nội bộ: 120 khung màu tổng hợp, 628 × 1116. So sánh kích thước BGRA thô và H.264; không phải RFB thực. Không capture màn hình hoặc truyền mạng.";
-    _runButton=[self button:@"Kiểm thử H.264 + BGRA" sel:@selector(run)];
+    _runButton=[self button:@"Mã hóa H.264 + BGRA tổng hợp" sel:@selector(run)];
+    _fixtureButton=[self button:@"Open H.264 50 · mẫu chung" sel:@selector(runFixture)];
     UIButton *stop=[self button:@"Dừng kiểm thử" sel:@selector(cancel)];
     UIButton *export=[self button:@"Xuất nhật ký TXT" sel:@selector(exportLog)];
-    _output=[UITextView new];_output.editable=NO;_output.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];_output.backgroundColor=UIColor.secondarySystemBackgroundColor;_output.text=@"V10 codec lab · offline\n";
-    UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:@[note,_runButton,stop,export,_output]];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=8;stack.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:stack];
+    _output=[UITextView new];_output.editable=NO;_output.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];_output.backgroundColor=UIColor.secondarySystemBackgroundColor;_output.text=@"V10.1 codec lab · offline\n";
+    UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:@[note,_runButton,_fixtureButton,stop,export,_output]];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=8;stack.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:stack];
     UILayoutGuide *g=self.view.safeAreaLayoutGuide;[NSLayoutConstraint activateConstraints:@[[stack.topAnchor constraintEqualToAnchor:g.topAnchor constant:12],[stack.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-12],[stack.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:12],[stack.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-12]]];
-    [[NSNotificationCenter defaultCenter]addObserver:self selector:@selector(cancel) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [[NSNotificationCenter defaultCenter]addObserver:self selector:@selector(cancel) name:UIApplicationWillResignActiveNotification object:nil];
 }
 - (void)dealloc{[[NSNotificationCenter defaultCenter]removeObserver:self];}
 - (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];[self cancel];}
 - (void)cancel{self.cancelled=YES;}
 - (void)line:(NSString*)s{_output.text=[_output.text stringByAppendingFormat:@"%@\n",s];NSLog(@"V10 LAB %@",s);}
 - (void)exportLog{
-    UIActivityViewController *v=[[UIActivityViewController alloc]initWithActivityItems:@[_output.text?:@""] applicationActivities:nil];v.popoverPresentationController.sourceView=self.view;v.popoverPresentationController.sourceRect=self.view.bounds;[self presentViewController:v animated:YES completion:nil];
+    if(_running)return;
+    NSURL *url=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"TrollVNC-V10.1-Codec.txt"]];
+    NSError *error=nil;if(![_output.text writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:&error]){[self line:@"Không thể tạo TXT"];return;}
+    UIActivityViewController *v=[[UIActivityViewController alloc]initWithActivityItems:@[url] applicationActivities:nil];v.popoverPresentationController.sourceView=self.view;v.popoverPresentationController.sourceRect=self.view.bounds;[self presentViewController:v animated:YES completion:nil];
+}
+- (void)runFixture{
+    if(_running)return;_running=YES;self.cancelled=NO;_runButton.enabled=NO;_fixtureButton.enabled=NO;
+    _output.text=@"";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        @autoreleasepool{
+            NSString *summary=nil;
+            TV101RunFixture(@"A11",^(NSString *line){dispatch_async(dispatch_get_main_queue(),^{[self line:line];});},^BOOL{return self.cancelled;},NULL,&summary);
+            dispatch_async(dispatch_get_main_queue(),^{self.running=NO;self.runButton.enabled=YES;self.fixtureButton.enabled=YES;});
+        }
+    });
 }
 - (void)run{
-    if(_running)return;_running=YES;self.cancelled=NO;_runButton.enabled=NO;
-    _output.text=@"";[self line:@"V10.0 LAB A11 synthetic-only 120 frames 628x1116 targetFPS=30"];
+    if(_running)return;_running=YES;self.cancelled=NO;_runButton.enabled=NO;_fixtureButton.enabled=NO;
+    _output.text=@"";[self line:[NSString stringWithFormat:@"V10.1 LAB caseID=TVNC-ENC-BGRA-001 runID=%@ role=A11 synthetic-only 120 frames 628x1116 targetFPS=30",NSUUID.UUID.UUIDString]];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         @autoreleasepool{
             const int W=628,H=1116,N=120;
@@ -93,8 +109,9 @@ static void tv10Output(void *ref,void *frame,OSStatus status,VTEncodeInfoFlags f
             double elapsed=NSProcessInfo.processInfo.systemUptime-start;uint64_t raw=(uint64_t)stats.count*W*H*4;
             BOOL pass=!self.cancelled&&st==noErr&&stats.count==N&&stats.sets&&stats.firstIDR&&!stats.failed;
             NSString *summary=[NSString stringWithFormat:@"SUMMARY result=%@ status=%d submitted=%u encoded=%u callbackErrors=%u spsPps=%d firstSync=%d rawBGRABytes=%llu avcBytes=%llu avgGenerateMs=%.2f avgEncodeMs=%.2f maxEncodeMs=%.2f elapsed=%.3fs hardwareActive=unknown",pass?@"PASS":self.cancelled?@"CANCELLED":@"FAIL",(int)st,submitted,stats.count,stats.failed,stats.sets,stats.firstIDR,(unsigned long long)raw,(unsigned long long)stats.bytes,submitted?genSum/submitted:0,submitted?sum/submitted:0,max,elapsed];
-            dispatch_async(dispatch_get_main_queue(),^{[self line:summary];self.running=NO;self.runButton.enabled=YES;});
+            dispatch_async(dispatch_get_main_queue(),^{[self line:summary];self.running=NO;self.runButton.enabled=YES;self.fixtureButton.enabled=YES;});
         }
     });
 }
 @end
+
