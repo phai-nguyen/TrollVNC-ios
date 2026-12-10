@@ -1,0 +1,19 @@
+name: Verify V10.2 iOS compilation
+on:
+  push:
+    branches: [test/v102-ios-compile]
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: macos-15-intel
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: "16.4"
+      - name: Compile the iOS sample implementation
+        run: |
+          printf '#import <UIKit/UIKit.h>\n#import "TV10CodecLab.inc"\n' > /tmp/check-tv102.m
+          xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=15.0 -fobjc-arc -Werror=implicit-function-declaration -I app/TrollVNC/TrollVNC -c /tmp/check-tv102.m -o /tmp/check-tv102.o
