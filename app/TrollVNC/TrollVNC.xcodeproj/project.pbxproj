@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+        A10300000000000000000001 /* Network.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10300000000000000000002; };
+        A10300000000000000000003 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10300000000000000000004; };
 		A10B00000000000000000003 /* CoreVideo.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10C00000000000000000003 /* CoreVideo.framework */; };
 		A10B00000000000000000002 /* CoreMedia.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10C00000000000000000002 /* CoreMedia.framework */; };
 		A10B00000000000000000001 /* VideoToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10C00000000000000000001 /* VideoToolbox.framework */; };
@@ -57,6 +59,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+        A10300000000000000000002 /* Network.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Network.framework; path = System/Library/Frameworks/Network.framework; sourceTree = SDKROOT; };
+        A10300000000000000000004 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		A10C00000000000000000003 /* CoreVideo.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreVideo.framework; path = System/Library/Frameworks/CoreVideo.framework; sourceTree = SDKROOT; };
 		A10C00000000000000000002 /* CoreMedia.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMedia.framework; path = System/Library/Frameworks/CoreMedia.framework; sourceTree = SDKROOT; };
 		A10C00000000000000000001 /* VideoToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = VideoToolbox.framework; path = System/Library/Frameworks/VideoToolbox.framework; sourceTree = SDKROOT; };
@@ -118,6 +122,8 @@
 				CC1BF93E2F101B2F00111D96 /* SpringBoardServices.tbd in Frameworks */,
 				61C756BE2E65BDAC00B2B371 /* Preferences.tbd in Frameworks */,
 				A10B00000000000000000001 /* VideoToolbox.framework in Frameworks */,
+                A10300000000000000000001 /* Network.framework in Frameworks */,
+                A10300000000000000000003 /* Security.framework in Frameworks */,
 				A10B00000000000000000002 /* CoreMedia.framework in Frameworks */,
 				A10B00000000000000000003 /* CoreVideo.framework in Frameworks */,
 				615EFE9F2F1602D700187EAF /* CoreServices.framework in Frameworks */,
@@ -180,6 +186,8 @@
 			isa = PBXGroup;
 			children = (
 				A10C00000000000000000001 /* VideoToolbox.framework */,
+                A10300000000000000000002 /* Network.framework */,
+                A10300000000000000000004 /* Security.framework */,
 				A10C00000000000000000002 /* CoreMedia.framework */,
 				A10C00000000000000000003 /* CoreVideo.framework */,
 				615EFE9E2F1602D700187EAF /* CoreServices.framework */,
@@ -812,3 +820,4 @@
 	};
 	rootObject = 61535F4F2E6590A100643E64 /* Project object */;
 }
+

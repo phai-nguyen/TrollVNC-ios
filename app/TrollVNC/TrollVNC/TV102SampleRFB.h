@@ -21,7 +21,8 @@
 
 typedef int (*TV102Cancel)(void *);
 typedef int (*TV102Auth)(void *, const uint8_t challenge[16], uint8_t response[16]);
-typedef struct { int fd; TV102Cancel cancelled; void *context; } TV102Socket;
+typedef int (*TV102IO)(void *,void *,const void *,size_t,int64_t);
+typedef struct { int fd; TV102Cancel cancelled; void *context; TV102IO io; void *ioContext; } TV102Socket;
 
 static inline int64_t tv102Milliseconds(void) {
     struct timespec t;
@@ -53,6 +54,7 @@ static inline int tv102Nonblocking(int fd) {
     return flags>=0 && fcntl(fd,F_SETFL,flags|O_NONBLOCK)==0;
 }
 static inline int tv102SocketIO(TV102Socket s, void *out, const void *in, size_t bytes, int64_t deadline) {
+    if(s.io)return s.io(s.ioContext,out,in,bytes,deadline);
     size_t done=0;
     int sendFlags=0;
 #ifdef MSG_NOSIGNAL
@@ -134,12 +136,20 @@ static inline const char *tv102ServerHandshake(TV102Socket s,const char *id,cons
     if (!tv102Read(s,encodings,4,deadline)) return "encodings-io";
     unsigned count=((unsigned)encodings[2]<<8)|encodings[3];
     if (encodings[0]!=2 || !count || count>32) return "encodings-header";
-    int h264=0;
+    int h264=0,fence=0;
     for (unsigned i=0;i<count;i++) {
         if (!tv102Read(s,input,4,deadline)) return "encoding-io";
-        h264|=tv101BE32(input)==50;
+        h264|=tv101BE32(input)==50;fence|=tv101BE32(input)==(uint32_t)-312;
     }
-    return h264?NULL:"encoding-50-required";
+    if(!h264)return "encoding-50-required";
+    if(s.io){
+        if(!fence)return "fence-required";
+        const uint8_t hello[9]={248,0,0,0,128,0,0,0,0};uint8_t reply[9];
+        if(!tv102Write(s,hello,9,deadline)||!tv102Read(s,reply,9,deadline))return "fence-hello-io";
+        const uint8_t expected[9]={248,0,0,0,0,0,0,0,0};
+        if(memcmp(reply,expected,9))return "fence-hello";
+    }
+    return NULL;
 }
 // Keep the sample listener available for bounded retries with the same one-time code.
 typedef void (*TV102Rejected)(void *,unsigned,const char *);
@@ -192,7 +202,13 @@ static inline const char *tv102ClientHandshake(TV102Socket s,char id[TV102_ID_BY
     memcpy(id,name+sizeof(TV102_NAME_PREFIX)-1,TV102_ID_BYTES+1);
     if (!tv102UUID(id)) return "session-id";
     const uint8_t encodings[]={2,0,0,1,0,0,0,50};
-    return tv102Write(s,encodings,sizeof(encodings),deadline)?NULL:"encodings-io";
+    if(!s.io)return tv102Write(s,encodings,sizeof(encodings),deadline)?NULL:"encodings-io";
+    const uint8_t secureEncodings[]={2,0,0,2,0,0,0,50,255,255,254,200};
+    const uint8_t hello[9]={248,0,0,0,128,0,0,0,0};uint8_t received[9];
+    if(!tv102Write(s,secureEncodings,sizeof(secureEncodings),deadline)||!tv102Read(s,received,9,deadline))return "fence-hello-io";
+    if(memcmp(hello,received,9))return "fence-hello";
+    received[4]=0;
+    return tv102Write(s,received,9,deadline)?NULL:"fence-hello-io";
 }
 static inline int tv102RequestUpdate(TV102Socket s,unsigned update,int64_t deadline) {
     const uint8_t request[]={3,update?1:0,0,0,0,0,2,116,4,92};

@@ -24,11 +24,20 @@ def summary(path, role, fields):
 
 
 try:
-    if len(sys.argv) != 3:
+    tls = len(sys.argv) == 4 and sys.argv[3] == "--tls"
+    if len(sys.argv) != 3 and not tls:
         raise ValueError('Usage: compare-rfb-sample-logs.py A11.txt A14.txt')
     server = summary(sys.argv[1], 'A11', dict(sent='120/120'))
     receiver = summary(sys.argv[2], 'A14', dict(decoded='120/120', callbacks='120', errors='0',
-                                               integrity='1', bitstreamIntegrity='1', network='RFB3.8-TCP'))
+                                               integrity='1', bitstreamIntegrity='1', network='RFB3.8-TLS' if tls else 'RFB3.8-TCP'))
+    if tls:
+        server_text = Path(sys.argv[1]).read_text()
+        receiver_text = Path(sys.argv[2]).read_text()
+        for text, evidence in [(server_text, ['TLS_READY version=TLS1.2 cipher=0x00a8 auth=PSK256 runtimeVerified=1', 'END verified=1 peerProcessed=1']),
+                               (receiver_text, ['TLS_STATUS testCaseID=TVNC-TLS50-001 ready=1 version=TLS1.2 cipher=0x00a8', 'END verified=1', 'TLS_RESULT pass=1'])]:
+            for marker in evidence:
+                if not any(f'sessionID={server} ' in line and marker in line for line in text.splitlines()):
+                    raise ValueError('TLS evidence missing for matched session: ' + marker)
     if server != receiver or not re.fullmatch(r'[0-9A-Fa-f-]{36}', server):
         raise ValueError('sessionID của hai log không khớp')
     print(f'RFB50 PAIR PASS sessionID={server} sent=120/120 decoded=120/120')

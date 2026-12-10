@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#import <Foundation/Foundation.h>
+#import "TV102SampleAuth.inc"
+#import "TV103TLS.inc"
+#import "TV103Finish.h"
+#include <assert.h>
+static const char *sid="C56A3D6A-466A-446A-A15C-A54790FFF34E";
+static TV103TLS *connectTo(TV103Listener *l,NSData *key){return tv103Connect(@"127.0.0.1",l.port,key,^BOOL{return NO;});}
+static void fixtureSession(NSData *fixture,BOOL split){
+    NSData *key=tv103Key(tv103NewPassword());assert(key.length==32);
+    TV103Listener *l=[[TV103Listener alloc]initWithPort:0 key:key];assert(l);
+    assert([l ready:tv102Milliseconds()+5000 cancelled:nil]);
+    dispatch_semaphore_t finished=dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{@autoreleasepool{
+        TV103TLS *s=[l accept:tv102Milliseconds()+5000 cancelled:nil];assert(s&&[s ready:tv102Milliseconds()+5000]);
+        TV102Socket wire={.fd=-1,.io=tv103IO,.ioContext=(__bridge void *)s};
+        uint8_t challenge[16];arc4random_buf(challenge,16);NSString *code=tv103InnerCode(key);
+        assert(!tv102ServerHandshake(wire,sid,challenge,tv102AuthResponse,(void *)code.UTF8String));
+        size_t offset=0;unsigned updates=0;
+        while(offset<fixture.length){size_t start=offset;TV101Rect r;assert(tv101ReadUpdate(fixture.bytes,fixture.length,&offset,&r)==1);
+            assert(tv102ReceiveRequest(wire,tv102Milliseconds()+5000));
+            const uint8_t *bytes=(const uint8_t *)fixture.bytes+start;size_t count=offset-start;
+            if(split){assert(tv102Write(wire,bytes,1,tv102Milliseconds()+5000));bytes++;count--;}
+            assert(tv102Write(wire,bytes,count,tv102Milliseconds()+5000));updates++;
+        }
+        assert(updates==122);assert(tv103FinishServer(wire,tv102Milliseconds()+5000));
+        [s close];dispatch_semaphore_signal(finished);
+    }});
+    TV103TLS *c=connectTo(l,key);assert(c&&[c ready:tv102Milliseconds()+5000]);
+    TV102Socket wire={.fd=-1,.io=tv103IO,.ioContext=(__bridge void *)c};char id[37]={0};NSString *code=tv103InnerCode(key);
+    assert(!tv102ClientHandshake(wire,id,tv102AuthResponse,(void *)code.UTF8String)&&!strcmp(id,sid));
+    size_t offset=0;unsigned updates=0;
+    NSMutableData *received=[NSMutableData data];
+    while(offset<fixture.length){size_t start=offset;TV101Rect r;assert(tv101ReadUpdate(fixture.bytes,fixture.length,&offset,&r)==1);
+        assert(tv102RequestUpdate(wire,updates++,tv102Milliseconds()+5000));
+        NSMutableData *packet=[NSMutableData dataWithLength:offset-start];
+        assert(tv102Read(wire,packet.mutableBytes,packet.length,tv102Milliseconds()+5000));[received appendData:packet];
+    }
+    assert([received isEqualToData:fixture]);assert(tv103FinishClient(wire,tv102Milliseconds()+5000));
+    assert(tv103Wait(finished,tv102Milliseconds()+5000,nil));[c close];[l close];
+}
+int main(int argc,char **argv){@autoreleasepool{
+    assert(argc==2);NSData *fixture=[NSData dataWithContentsOfFile:@(argv[1])];assert(fixture.length==68298);
+    assert(!tv103Key(@"12345678"));assert(!tv103Key([@"g" stringByPaddingToLength:64 withString:@"g" startingAtIndex:0]));
+    NSData *key=tv103Key(tv103NewPassword());TV103Listener *l=[[TV103Listener alloc]initWithPort:0 key:key];assert([l ready:tv102Milliseconds()+5000 cancelled:nil]);
+    dispatch_semaphore_t done=dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT,0),^{
+        TV103TLS *s=[l accept:tv102Milliseconds()+5000 cancelled:nil];assert(s);assert(![s ready:tv102Milliseconds()+2500]);[s close];dispatch_semaphore_signal(done);
+    });
+    TV103TLS *wrong=connectTo(l,tv103Key(tv103NewPassword()));assert(![wrong ready:tv102Milliseconds()+2500]);[wrong close];
+    assert(tv103Wait(done,tv102Milliseconds()+5000,nil));[l close];
+    assert(!tv103Wait(dispatch_semaphore_create(0),tv102Milliseconds()+1000,^BOOL{return YES;}));
+    for(unsigned i=0;i<3;i++)fixtureSession(fixture,i==1);
+    puts("TLS50 HOST PASS wrong-key rejected; 3 x 120 frames; exact bytes; split header; Fence end; cancel");
+}return 0;}

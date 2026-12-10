@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #import "TV102SampleAuth.inc"
+#import "TV103TLS.inc"
+#import "TV103Finish.h"
 
 @interface TV102SampleServer : UIViewController
 @property(nonatomic,strong) UITextField *portField;
+@property(nonatomic,strong) UISegmentedControl *transportMode;
+@property(nonatomic,strong) UITextView *passwordView;
 @property(nonatomic,strong) UILabel *statusLabel;
 @property(nonatomic,strong) UITextView *output;
 @property(nonatomic,strong) UIButton *startButton;
@@ -29,8 +33,14 @@ static void tv102ServerRejected(void *context,unsigned attempt,const char *error
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title=@"V10.2.1 · Mẫu H.264 qua RFB";
+    self.title=@"V10.3 · Mẫu H.264 qua RFB";
     self.view.backgroundColor=UIColor.systemBackgroundColor;
+    _transportMode=[[UISegmentedControl alloc]initWithItems:@[@"Mẫu TCP",@"Mẫu TLS"]];
+    _transportMode.selectedSegmentIndex=0;
+    _passwordView=[UITextView new];_passwordView.editable=NO;_passwordView.selectable=YES;
+    _passwordView.font=[UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular];
+    [_passwordView.heightAnchor constraintEqualToConstant:75].active=YES;
+    _passwordView.text=@"TLS: mật khẩu thử được tạo mới khi Phát. Chọn và sao chép sang Receiver; không dùng mã 8 số của bài TCP.";
     _portField=[UITextField new];
     _portField.borderStyle=UITextBorderStyleRoundedRect;
     _portField.keyboardType=UIKeyboardTypeNumberPad;
@@ -43,7 +53,7 @@ static void tv102ServerRejected(void *context,unsigned attempt,const char *error
     _output.editable=NO;
     _output.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
     _startButton=[self button:@"Phát 120 khung mẫu" action:@selector(startSample)];
-    UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:@[_statusLabel,_portField,_startButton,
+    UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:@[_statusLabel,_transportMode,_portField,_passwordView,_startButton,
         [self button:@"Dừng" action:@selector(cancelSample)], [self button:@"Xuất nhật ký TXT" action:@selector(exportSampleLog)],_output]];
     stack.axis=UILayoutConstraintAxisVertical;
     stack.spacing=8;
@@ -63,7 +73,7 @@ static void tv102ServerRejected(void *context,unsigned attempt,const char *error
 - (void)cancelSample { self.cancelled=YES; if(self.running)self.statusLabel.text=@"Đang dừng phiên mẫu…"; }
 - (void)exportSampleLog {
     if(self.running || !self.output.text.length)return;
-    NSURL *url=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"TrollVNC-V10.2.1-RFB.txt"]];
+    NSURL *url=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"TrollVNC-V10.3-RFB.txt"]];
     if(![self.output.text writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:NULL]) {
         self.statusLabel.text=@"Không thể tạo TXT."; return;
     }
@@ -80,7 +90,13 @@ static void tv102ServerRejected(void *context,unsigned attempt,const char *error
     if(port<1024||port>65535||![portText isEqualToString:@(port).stringValue]) {
         self.statusLabel.text=@"Nhập cổng TCP từ 1024 đến 65535.";return;
     }
-    NSString *code=[NSString stringWithFormat:@"%08u",arc4random_uniform(100000000)];
+    BOOL secure=self.transportMode.selectedSegmentIndex==1;
+    NSString *password=secure?tv103NewPassword():nil;
+    NSData *key=secure?tv103Key(password):nil;
+    if(secure&&!key){self.statusLabel.text=@"Không tạo được khóa TLS.";return;}
+    NSString *code=secure?tv103InnerCode(key):[NSString stringWithFormat:@"%08u",arc4random_uniform(100000000)];
+    self.transportMode.enabled=NO;
+    self.passwordView.text=secure?password:@"Bài TCP dùng mã 8 số ở phía trên.";
     NSString *sessionID=NSUUID.UUID.UUIDString;
     self.cancelled=NO;
     self.running=YES;
@@ -98,6 +114,8 @@ static void tv102ServerRejected(void *context,unsigned attempt,const char *error
             unsigned frames=0,updates=0;
             size_t pos=0;
             int listener=-1;
+            TV103Listener *tlsListener=nil;TV103TLS *tls=nil;
+            BOOL (^cancelled)(void)=^BOOL{return self.cancelled;};
             TV102Socket peer={.fd=-1,.cancelled=tv102ServerCancelled,.context=(__bridge void *)self};
             NSData *base64=[NSData dataWithBytes:tv101FixtureBase64 length:sizeof(tv101FixtureBase64)-1];
             NSData *fixture=[[NSData alloc]initWithBase64EncodedData:base64 options:0];
@@ -106,6 +124,30 @@ static void tv102ServerRejected(void *context,unsigned attempt,const char *error
             NSTimeInterval began=NSProcessInfo.processInfo.systemUptime;
             do {
                 if(![tv101SHA(fixture?:[NSData data]) isEqualToString:@TV101_FIXTURE_SHA]){reason=@"fixture-integrity";break;}
+                const char *error=NULL;
+                if(secure){
+                    tlsListener=[[TV103Listener alloc]initWithPort:(uint16_t)port key:key];
+                    if(!tlsListener||![tlsListener ready:tv102Milliseconds()+5000 cancelled:cancelled]){reason=@"tls-listen";break;}
+                    log([NSString stringWithFormat:@"LISTEN port=%ld source=frozen-synthetic transport=RFB3.8-TLS testCaseID=TVNC-TLS50-001",(long)port]);
+                    dispatch_async(dispatch_get_main_queue(),^{if(!self.cancelled)self.statusLabel.text=@"TLS đang chờ 60 giây. Chọn H.264 TLS mẫu trên Receiver, nhập IP/cổng và dán mật khẩu TLS bên dưới.";});
+                    int64_t until=tv102Milliseconds()+60000;
+                    for(unsigned attempt=1;attempt<=5&&!self.cancelled;attempt++){
+                        tls=[tlsListener accept:until cancelled:cancelled];
+                        if(!tls){error="tls-wait";break;}
+                        if(![tls ready:MIN(until,tv102Milliseconds()+5000)]){
+                            log([NSString stringWithFormat:@"TLS_REJECT attempt=%u reason=%@",attempt,tls.failure?:@"timeout-or-key"]);error="tls-handshake";continue;
+                        }
+                        peer.io=tv103IO;peer.ioContext=(__bridge void *)tls;
+                        uint8_t challenge[16];arc4random_buf(challenge,sizeof(challenge));
+                        error=tv102ServerHandshake(peer,sessionID.UTF8String,challenge,tv102AuthResponse,(void *)code.UTF8String);
+                        if(!error)break;
+                        [tls close];log([NSString stringWithFormat:@"TLS_REJECT attempt=%u reason=%s",attempt,error]);
+                    }
+                    [tlsListener close];
+                    if(self.cancelled||error||!tls){reason=self.cancelled?@"cancelled":error?@(error):@"tls-wait";break;}
+                    log(@"TLS_READY version=TLS1.2 cipher=0x00a8 auth=PSK256 runtimeVerified=1");
+                    dispatch_async(dispatch_get_main_queue(),^{self.passwordView.text=@"TLS đã xác thực. Mật khẩu thử đã ẩn.";});
+                }else{
                 struct sockaddr_in address;
                 tv102IPv4("0.0.0.0",(uint16_t)port,&address);
                 listener=socket(AF_INET,SOCK_STREAM,0);
@@ -123,10 +165,11 @@ static void tv102ServerRejected(void *context,unsigned attempt,const char *error
                         if(!self.cancelled)self.statusLabel.text=[NSString stringWithFormat:@"Cổng %ld · Mã thử %@\nLần %u chưa thành công (%s). Chọn H.264 mẫu trên Receiver và nhập lại mã.",(long)port,code,attempt,error];
                     });
                 };
-                const char *error=tv102AcceptSample(listener,&peer,sessionID.UTF8String,tv102AuthResponse,
+                error=tv102AcceptSample(listener,&peer,sessionID.UTF8String,tv102AuthResponse,
                     (void *)code.UTF8String,tv102ServerRejected,(__bridge void *)rejected);
                 close(listener);listener=-1;
                 if(error){reason=@(error);break;}
+                }
                 log(@"NEGOTIATED encoding=50 input=disabled");
                 began=NSProcessInfo.processInfo.systemUptime;
                 int64_t deadline=tv102Milliseconds()+20000;
@@ -152,7 +195,12 @@ static void tv102ServerRejected(void *context,unsigned attempt,const char *error
                         frames++;
                     }
                 }
+                if(secure&&[reason isEqualToString:@"complete"]){
+                    if(!tv103FinishServer(peer,tv102Milliseconds()+5000))reason=@"end-unconfirmed";
+                    else log(@"END verified=1 peerProcessed=1 presented=unknown");
+                }
             }while(0);
+            [tlsListener close];[tls close];
             if(peer.fd>=0)close(peer.fd);
             if(listener>=0)close(listener);
             NSString *fixtureHash=tv101SHA(sent),*streamHash=tv101SHA(stream);
@@ -160,10 +208,10 @@ static void tv102ServerRejected(void *context,unsigned attempt,const char *error
                 [fixtureHash isEqualToString:@TV101_FIXTURE_SHA]&&[streamHash isEqualToString:@TV101_STREAM_SHA];
             if(!pass&&[reason isEqualToString:@"complete"])reason=@"count-or-hash";
             BOOL cancelled=self.cancelled;
-            log([NSString stringWithFormat:@"SUMMARY result=%@ reason=%@ sent=%u/120 updates=%u fixtureBytes=%lu bitstreamBytes=%lu fixtureSHA256=%@ bitstreamSHA256=%@ elapsed=%.3fs",
-                pass?@"PASS":cancelled?@"CANCELLED":@"FAIL",reason,frames,updates,(unsigned long)sent.length,(unsigned long)stream.length,fixtureHash,streamHash,NSProcessInfo.processInfo.systemUptime-began]);
+            log([NSString stringWithFormat:@"SUMMARY result=%@ reason=%@ sent=%u/120 updates=%u fixtureBytes=%lu bitstreamBytes=%lu fixtureSHA256=%@ bitstreamSHA256=%@ elapsed=%.3fs protection=%@",
+                pass?@"PASS":cancelled?@"CANCELLED":@"FAIL",reason,frames,updates,(unsigned long)sent.length,(unsigned long)stream.length,fixtureHash,streamHash,NSProcessInfo.processInfo.systemUptime-began,secure?@"TLS1.2-PSK":@"none"]);
             dispatch_async(dispatch_get_main_queue(),^{
-                self.running=NO;self.startButton.enabled=YES;self.portField.enabled=YES;
+                self.running=NO;self.startButton.enabled=YES;self.portField.enabled=YES;self.transportMode.enabled=YES;self.passwordView.text=@"Phiên đã kết thúc. Mật khẩu TLS cũ không còn dùng được.";
                 if([reason isEqualToString:@"port-in-use"])self.statusLabel.text=@"Cổng đang được dùng. Chọn cổng khác rồi thử lại.";
                 else self.statusLabel.text=[NSString stringWithFormat:@"%@ · %u/120 khung đã gửi",pass?@"PASS":cancelled?@"Đã dừng":@"FAIL",frames];
             });
