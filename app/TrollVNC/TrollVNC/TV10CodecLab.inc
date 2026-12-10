@@ -6,6 +6,7 @@
 #import <stdint.h>
 #import <math.h>
 #import "TV101Offline.inc"
+#import "TV102SampleServer.inc"
 typedef struct { unsigned count,failed; uint64_t bytes; BOOL firstIDR,sets; } TV10Stats;
 static void tv10Output(void *ref,void *frame,OSStatus status,VTEncodeInfoFlags flags,CMSampleBufferRef sample){
     TV10Stats *s=ref;
@@ -37,14 +38,15 @@ static void tv10Output(void *ref,void *frame,OSStatus status,VTEncodeInfoFlags f
     UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];[b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];[b.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;return b;
 }
 - (void)viewDidLoad{
-    [super viewDidLoad];self.title=@"V10.1 · Kiểm thử video";self.view.backgroundColor=UIColor.systemBackgroundColor;
+    [super viewDidLoad];self.title=@"V10.2 · Kiểm thử video";self.view.backgroundColor=UIColor.systemBackgroundColor;
     UILabel *note=[UILabel new];note.numberOfLines=0;note.text=@"Kiểm thử nội bộ: 120 khung màu tổng hợp, 628 × 1116. So sánh kích thước BGRA thô và H.264; không phải RFB thực. Không capture màn hình hoặc truyền mạng.";
     _runButton=[self button:@"Mã hóa H.264 + BGRA tổng hợp" sel:@selector(run)];
     _fixtureButton=[self button:@"Open H.264 50 · mẫu chung" sel:@selector(runFixture)];
+    UIButton *transport=[self button:@"Phát mẫu H.264 qua RFB" sel:@selector(openSampleServer)];
     UIButton *stop=[self button:@"Dừng kiểm thử" sel:@selector(cancel)];
     UIButton *export=[self button:@"Xuất nhật ký TXT" sel:@selector(exportLog)];
     _output=[UITextView new];_output.editable=NO;_output.font=[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];_output.backgroundColor=UIColor.secondarySystemBackgroundColor;_output.text=@"V10.1 codec lab · offline\n";
-    UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:@[note,_runButton,_fixtureButton,stop,export,_output]];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=8;stack.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:stack];
+    UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:@[note,_runButton,_fixtureButton,transport,stop,export,_output]];stack.axis=UILayoutConstraintAxisVertical;stack.spacing=8;stack.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:stack];
     UILayoutGuide *g=self.view.safeAreaLayoutGuide;[NSLayoutConstraint activateConstraints:@[[stack.topAnchor constraintEqualToAnchor:g.topAnchor constant:12],[stack.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-12],[stack.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:12],[stack.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-12]]];
     [[NSNotificationCenter defaultCenter]addObserver:self selector:@selector(cancel) name:UIApplicationWillResignActiveNotification object:nil];
 }
@@ -57,6 +59,9 @@ static void tv10Output(void *ref,void *frame,OSStatus status,VTEncodeInfoFlags f
     NSURL *url=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"TrollVNC-V10.1-Codec.txt"]];
     NSError *error=nil;if(![_output.text writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:&error]){[self line:@"Không thể tạo TXT"];return;}
     UIActivityViewController *v=[[UIActivityViewController alloc]initWithActivityItems:@[url] applicationActivities:nil];v.popoverPresentationController.sourceView=self.view;v.popoverPresentationController.sourceRect=self.view.bounds;[self presentViewController:v animated:YES completion:nil];
+}
+- (void)openSampleServer {
+    if(!_running)[self.navigationController pushViewController:[TV102SampleServer new] animated:YES];
 }
 - (void)runFixture{
     if(_running)return;_running=YES;self.cancelled=NO;_runButton.enabled=NO;_fixtureButton.enabled=NO;
