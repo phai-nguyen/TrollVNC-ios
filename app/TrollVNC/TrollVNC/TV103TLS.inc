@@ -144,6 +144,7 @@ static BOOL tv103Wait(dispatch_semaphore_t signal,int64_t deadline,BOOL (^cancel
 @property(nonatomic,strong) dispatch_semaphore_t changed;
 @property(nonatomic,strong) nw_connection_t pending;
 @property(atomic) nw_listener_state_t state;
+@property(atomic) BOOL closed;
 @property(nonatomic) uint16_t port;
 - (instancetype)initWithPort:(uint16_t)port key:(NSData *)key;
 - (TV103TLS *)accept:(int64_t)deadline cancelled:(BOOL (^)(void))cancelled;
@@ -162,13 +163,13 @@ static BOOL tv103Wait(dispatch_semaphore_t signal,int64_t deadline,BOOL (^cancel
         __weak TV103Listener *weak=self;
         nw_listener_set_queue(_listener,_queue);
         nw_listener_set_state_changed_handler(_listener,^(nw_listener_state_t state,nw_error_t error){
-            TV103Listener *me=weak;if(!me)return;me.state=state;
+            TV103Listener *me=weak;if(!me||me.closed)return;me.state=state;
             if(state==nw_listener_state_ready)me.port=nw_listener_get_port(me.listener);
             dispatch_semaphore_signal(me.changed);
         });
         nw_listener_set_new_connection_handler(_listener,^(nw_connection_t connection){
             TV103Listener *me=weak;if(!me){nw_connection_cancel(connection);return;}
-            @synchronized(me){if(me.pending||me.state!=nw_listener_state_ready){nw_connection_cancel(connection);return;}me.pending=connection;}
+            @synchronized(me){if(me.closed||me.pending||me.state!=nw_listener_state_ready){nw_connection_cancel(connection);return;}me.pending=connection;}
             dispatch_semaphore_signal(me.changed);
         });
         nw_listener_start(_listener);
@@ -188,6 +189,7 @@ static BOOL tv103Wait(dispatch_semaphore_t signal,int64_t deadline,BOOL (^cancel
     }return nil;
 }
 - (void)close{
+    self.closed=YES;self.state=nw_listener_state_cancelled;
     if(_listener)nw_listener_cancel(_listener);
     @synchronized(self){if(_pending){nw_connection_cancel(_pending);_pending=nil;}}
 }

@@ -39,6 +39,23 @@ static void fixtureSession(NSData *fixture,BOOL split){
     assert([received isEqualToData:fixture]);assert(tv103FinishClient(wire,tv102Milliseconds()+5000));
     assert(tv103Wait(finished,tv102Milliseconds()+5000,nil));[c close];[l close];
 }
+// End metadata is not trusted merely because TLS delivered it.
+static void rejectMalformedEnd(void){
+    NSData *key=tv103Key(tv103NewPassword());TV103Listener *l=[[TV103Listener alloc]initWithPort:0 key:key];
+    assert([l ready:tv102Milliseconds()+5000 cancelled:nil]);
+    dispatch_semaphore_t done=dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT,0),^{
+        TV103TLS *s=[l accept:tv102Milliseconds()+5000 cancelled:nil];assert(s&&[s ready:tv102Milliseconds()+5000]);
+        uint8_t bad[65];tv103End(bad,1);bad[64]^=1;
+        assert([s write:bad length:sizeof(bad) deadline:tv102Milliseconds()+5000]);
+        uint8_t response[65];assert(![s read:response length:65 deadline:tv102Milliseconds()+5000]);
+        [s close];dispatch_semaphore_signal(done);
+    });
+    TV103TLS *c=connectTo(l,key);assert([c ready:tv102Milliseconds()+5000]);
+    TV102Socket wire={.fd=-1,.io=tv103IO,.ioContext=(__bridge void *)c};
+    assert(!tv103FinishClient(wire,tv102Milliseconds()+5000));[c close];
+    assert(tv103Wait(done,tv102Milliseconds()+5000,nil));[l close];
+}
 int main(int argc,char **argv){@autoreleasepool{
     assert(argc==2);NSData *fixture=[NSData dataWithContentsOfFile:@(argv[1])];assert(fixture.length==68298);
     assert(!tv103Key(@"12345678"));assert(!tv103Key([@"g" stringByPaddingToLength:64 withString:@"g" startingAtIndex:0]));
@@ -50,6 +67,7 @@ int main(int argc,char **argv){@autoreleasepool{
     TV103TLS *wrong=connectTo(l,tv103Key(tv103NewPassword()));assert(![wrong ready:tv102Milliseconds()+2500]);[wrong close];
     assert(tv103Wait(done,tv102Milliseconds()+5000,nil));[l close];
     assert(!tv103Wait(dispatch_semaphore_create(0),tv102Milliseconds()+1000,^BOOL{return YES;}));
+    rejectMalformedEnd();
     for(unsigned i=0;i<3;i++)fixtureSession(fixture,i==1);
-    puts("TLS50 HOST PASS wrong-key rejected; 3 x 120 frames; exact bytes; split header; Fence end; cancel");
+    puts("TLS50 HOST PASS wrong-key rejected; 3 x 120 frames; exact bytes; split header; Fence end; reject wrong digest; cancel");
 }return 0;}

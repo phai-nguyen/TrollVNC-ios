@@ -87,6 +87,8 @@ jobs:
 
       - name: Verify frozen Open H.264 fixture and offline reader
         run: python3 scripts/check-unified-fixture.py app/TrollVNC/TrollVNC
+      - name: Test TLS log evidence gate
+        run: python3 tests/test-compare-logs.py
       - name: Test TLS sample transport on loopback
         run: python3 scripts/check-tls.py app/TrollVNC/TrollVNC
       - name: Test sample RFB transport on loopback
