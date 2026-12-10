@@ -14,6 +14,11 @@ static int tv102ServerCancelled(void *context) {
     return ((__bridge TV102SampleServer *)context).cancelled;
 }
 
+static void tv102ServerRejected(void *context,unsigned attempt,const char *error) {
+    void (^notify)(unsigned,const char *)=(__bridge void (^)(unsigned,const char *))context;
+    notify(attempt,error);
+}
+
 @implementation TV102SampleServer
 - (UIButton *)button:(NSString *)title action:(SEL)action {
     UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
@@ -24,7 +29,7 @@ static int tv102ServerCancelled(void *context) {
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title=@"V10.2 · Mẫu H.264 qua RFB";
+    self.title=@"V10.2.1 · Mẫu H.264 qua RFB";
     self.view.backgroundColor=UIColor.systemBackgroundColor;
     _portField=[UITextField new];
     _portField.borderStyle=UITextBorderStyleRoundedRect;
@@ -58,7 +63,7 @@ static int tv102ServerCancelled(void *context) {
 - (void)cancelSample { self.cancelled=YES; if(self.running)self.statusLabel.text=@"Đang dừng phiên mẫu…"; }
 - (void)exportSampleLog {
     if(self.running || !self.output.text.length)return;
-    NSURL *url=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"TrollVNC-V10.2-RFB.txt"]];
+    NSURL *url=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"TrollVNC-V10.2.1-RFB.txt"]];
     if(![self.output.text writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:NULL]) {
         self.statusLabel.text=@"Không thể tạo TXT."; return;
     }
@@ -112,14 +117,15 @@ static int tv102ServerCancelled(void *context) {
                 }
                 log([NSString stringWithFormat:@"LISTEN port=%ld source=frozen-synthetic transport=RFB3.8-TCP auth=VNC-test-code",(long)port]);
                 dispatch_async(dispatch_get_main_queue(),^{ if(!self.cancelled)self.statusLabel.text=[NSString stringWithFormat:@"Cổng %ld · Mã thử %@\nMở Receiver trong vòng 60 giây.",(long)port,code]; });
-                TV102Socket waiting={.fd=listener,.cancelled=tv102ServerCancelled,.context=(__bridge void *)self};
-                if(!tv102Wait(waiting,POLLIN,tv102Milliseconds()+60000)){reason=@"waiting-for-receiver";break;}
-                peer.fd=accept(listener,NULL,NULL);
+                void (^rejected)(unsigned,const char *)=^(unsigned attempt,const char *error){
+                    log([NSString stringWithFormat:@"REJECT attempt=%u reason=%s retry=%d",attempt,error,attempt<5]);
+                    dispatch_async(dispatch_get_main_queue(),^{
+                        if(!self.cancelled)self.statusLabel.text=[NSString stringWithFormat:@"Cổng %ld · Mã thử %@\nLần %u chưa thành công (%s). Chọn H.264 mẫu trên Receiver và nhập lại mã.",(long)port,code,attempt,error];
+                    });
+                };
+                const char *error=tv102AcceptSample(listener,&peer,sessionID.UTF8String,tv102AuthResponse,
+                    (void *)code.UTF8String,tv102ServerRejected,(__bridge void *)rejected);
                 close(listener);listener=-1;
-                if(peer.fd<0||!tv102Nonblocking(peer.fd)){reason=@"accept";break;}
-                uint8_t challenge[16];
-                arc4random_buf(challenge,sizeof(challenge));
-                const char *error=tv102ServerHandshake(peer,sessionID.UTF8String,challenge,tv102AuthResponse,(void *)code.UTF8String);
                 if(error){reason=@(error);break;}
                 log(@"NEGOTIATED encoding=50 input=disabled");
                 began=NSProcessInfo.processInfo.systemUptime;

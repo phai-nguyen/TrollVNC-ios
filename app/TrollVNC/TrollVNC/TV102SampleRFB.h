@@ -9,6 +9,7 @@
 #include <poll.h>
 #include <netinet/tcp.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -139,6 +140,37 @@ static inline const char *tv102ServerHandshake(TV102Socket s,const char *id,cons
         h264|=tv101BE32(input)==50;
     }
     return h264?NULL:"encoding-50-required";
+}
+// Keep the sample listener available for bounded retries with the same one-time code.
+typedef void (*TV102Rejected)(void *,unsigned,const char *);
+static inline const char *tv102AcceptSample(int listener,TV102Socket *peer,const char *id,
+                                           TV102Auth auth,void *authContext,
+                                           TV102Rejected rejected,void *rejectedContext) {
+    TV102Socket waiting=*peer;
+    waiting.fd=listener;
+    int64_t deadline=tv102Milliseconds()+60000;
+    for(unsigned attempt=1;attempt<=5;attempt++) {
+        if(!tv102Wait(waiting,POLLIN,deadline))return "waiting-for-receiver";
+        peer->fd=accept(listener,NULL,NULL);
+        if(peer->fd<0)return "accept";
+        if(!tv102Nonblocking(peer->fd)) {close(peer->fd);peer->fd=-1;return "socket";}
+        uint8_t challenge[16];
+        // The application supplies secure random bytes through this platform implementation.
+#ifdef __APPLE__
+        arc4random_buf(challenge,sizeof(challenge));
+#else
+        FILE *random=fopen("/dev/urandom","rb");
+        int ok=random&&fread(challenge,1,sizeof(challenge),random)==sizeof(challenge);
+        if(random)fclose(random);
+        if(!ok){close(peer->fd);peer->fd=-1;return "random";}
+#endif
+        const char *error=tv102ServerHandshake(*peer,id,challenge,auth,authContext);
+        if(!error)return NULL;
+        close(peer->fd);peer->fd=-1;
+        if(rejected)rejected(rejectedContext,attempt,error);
+        if(tv102Cancelled(*peer))return "cancelled";
+    }
+    return "attempt-limit";
 }
 static inline const char *tv102ClientHandshake(TV102Socket s,char id[TV102_ID_BYTES+1],TV102Auth auth,void *authContext) {
     int64_t deadline=tv102Milliseconds()+5000;

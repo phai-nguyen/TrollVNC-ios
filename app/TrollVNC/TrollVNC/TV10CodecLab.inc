@@ -38,7 +38,7 @@ static void tv10Output(void *ref,void *frame,OSStatus status,VTEncodeInfoFlags f
     UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];[b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];[b.heightAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;return b;
 }
 - (void)viewDidLoad{
-    [super viewDidLoad];self.title=@"V10.2 · Kiểm thử video";self.view.backgroundColor=UIColor.systemBackgroundColor;
+    [super viewDidLoad];self.title=@"V10.2.1 · Kiểm thử video";self.view.backgroundColor=UIColor.systemBackgroundColor;
     UILabel *note=[UILabel new];note.numberOfLines=0;note.text=@"Kiểm thử nội bộ: 120 khung màu tổng hợp, 628 × 1116. So sánh kích thước BGRA thô và H.264; không phải RFB thực. Không capture màn hình hoặc truyền mạng.";
     _runButton=[self button:@"Mã hóa H.264 + BGRA tổng hợp" sel:@selector(run)];
     _fixtureButton=[self button:@"Open H.264 50 · mẫu chung" sel:@selector(runFixture)];

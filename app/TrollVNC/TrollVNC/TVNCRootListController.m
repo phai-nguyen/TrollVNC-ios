@@ -412,7 +412,7 @@ NS_INLINE BOOL TVNCIsValidBindHostLiteral(NSString *host) {
             stringWithFormat:NSLocalizedStringFromTableInBundle(@"TrollVNC (%@) v%@", @"Localizable", self.bundle, nil),
                              packageScheme, versionString];
 #ifdef THEBOOTSTRAP
-        footerText = [footerText stringByAppendingString:@" · V10.2 Open H.264 Sample"];
+        footerText = [footerText stringByAppendingString:@" · V10.2.1 Open H.264 Sample"];
 #endif
         _defaultFooterText = footerText;
     }

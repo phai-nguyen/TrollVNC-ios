@@ -54,6 +54,36 @@ static void *serve(void *ptr) {
     return NULL;
 }
 
+static unsigned rejectedAttempts;
+static void rejected(void *context,unsigned attempt,const char *error) {
+    (void)context;
+    assert(attempt==1&&!strcmp(error,"wrong-code"));
+    rejectedAttempts++;
+}
+static void *retryServer(void *context) {
+    int listener=*(int *)context;
+    TV102Socket peer={.fd=-1};
+    const char *error=tv102AcceptSample(listener,&peer,token,tv102AuthResponse,code,rejected,NULL);
+    assert(!error&&peer.fd>=0);
+    close(peer.fd);
+    return NULL;
+}
+static void retryAuthentication(uint16_t port,int listener) {
+    pthread_t worker;
+    assert(pthread_create(&worker,NULL,retryServer,&listener)==0);
+    for(unsigned attempt=0;attempt<2;attempt++) {
+        TV102Socket client={.fd=socket(AF_INET,SOCK_STREAM,0)};
+        assert(client.fd>=0&&tv102Nonblocking(client.fd));
+        assert(tv102Connect(client,"127.0.0.1",port));
+        char id[TV102_ID_BYTES+1]={0};
+        const char *error=tv102ClientHandshake(client,id,tv102AuthResponse,attempt?code:(void *)"76543210");
+        if(attempt)assert(!error&&!strcmp(id,token));
+        else assert(error&&!strcmp(error,"wrong-code"));
+        close(client.fd);
+    }
+    assert(pthread_join(worker,NULL)==0&&rejectedAttempts==1);
+}
+
 static void run(uint16_t port,int listener,unsigned scenario) {
     pthread_t thread;
     assert(pthread_create(&thread,NULL,serve,&listener)==0);
@@ -120,7 +150,8 @@ int main(int argc,char **argv) {
     assert(getsockname(listener,(struct sockaddr *)&address,&size)==0);
     uint16_t port=ntohs(address.sin_port);
     run(port,listener,0);run(port,listener,1);run(port,listener,2);run(port,listener,3);run(port,listener,0);
+    retryAuthentication(port,listener);
     close(listener);free(fixture);
-    puts("RFB50 loopback PASS: 120/120 twice, exact bytes, split writes, wrong code, input rejection, disconnect/reconnect");
+    puts("RFB50 loopback PASS: 120/120 twice, exact bytes, split writes, wrong code, input rejection, disconnect/reconnect, wrong-code retry with same listener/code");
     return 0;
 }
