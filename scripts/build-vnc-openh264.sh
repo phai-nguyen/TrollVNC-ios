@@ -33,4 +33,4 @@ diff -u "$output/original-rfbserver.symbols" "$output/rfbserver.symbols"
 cp lib/libvncserver.a "$output/libvncserver.a"
 xcrun ar -r "$output/libvncserver.a" "$output/rfbserver.o"
 xcrun ranlib "$output/libvncserver.a"
-xcrun lipo -verify_arch arm64 "$output/libvncserver.a"
+xcrun lipo "$output/libvncserver.a" -verify_arch arm64
