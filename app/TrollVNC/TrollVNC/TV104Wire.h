@@ -4,7 +4,7 @@
 #include "TV102SampleRFB.h"
 
 enum {
-    TV104Frames = 120, TV104FPS = 15, TV104Width = 628, TV104Height = 1116,
+    TV104Frames = 120, TV105FramesLimit = 600, TV104FPS = 15, TV104Width = 628, TV104Height = 1116,
     TV104HeaderBytes = 24, TV104EndBytes = 65, TV104DigestBytes = 32
 };
 #define TV104Case "TVNC-ENCODE50-001"
@@ -50,7 +50,7 @@ static inline void tv104EndMessage(uint8_t *message, int request, unsigned frame
 
 static inline int tv104Finish(TV102Socket wire, int server, unsigned frames,
                                uint64_t bytes, const uint8_t *digest, int64_t deadline) {
-    if (frames != TV104Frames || !bytes) return 0;
+    if (frames != (wire.live ? TV105FramesLimit : TV104Frames) || !bytes) return 0;
     uint8_t request[TV104EndBytes], reply[TV104EndBytes], received[TV104EndBytes];
     tv104EndMessage(request, 1, frames, bytes, digest);
     tv104EndMessage(reply, 0, frames, bytes, digest);

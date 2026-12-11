@@ -102,7 +102,7 @@ static NSString *tv104Hex(const uint8_t digest[TV104DigestBytes]) {
     return hex;
 }
 
-static unsigned tv104SendEncoded(TV102Socket wire, void (^log)(NSString *), BOOL (^cancelled)(void)) {
+static unsigned tv104SendEncoded(TV102Socket wire, void (^log)(NSString *), BOOL (^cancelled)(void), BOOL (^drawFrame)(CVPixelBufferRef)) {
     VTCompressionSessionRef encoder = NULL;
     TV104EncoderOutput output = {0};
     NSDictionary *attributes = @{
@@ -137,8 +137,9 @@ static unsigned tv104SendEncoded(TV102Socket wire, void (^log)(NSString *), BOOL
     CC_SHA256_Init(&hash);
     NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
     double encodeTotal = 0, encodeMax = 0;
-    int64_t deadline = tv102Milliseconds() + 30000;
-    for (unsigned i = 0; pool && i < TV104Frames && !cancelled(); i++) {
+    unsigned target = wire.live ? TV105FramesLimit : TV104Frames;
+    int64_t deadline = tv102Milliseconds() + (wire.live ? 60000 : 30000);
+    for (unsigned i = 0; pool && i < target && !cancelled(); i++) {
         @autoreleasepool {
             if (!tv102ReceiveRequest(wire, deadline)) { reason = @"update-request"; break; }
             double delay = start + (double)i / TV104FPS - NSProcessInfo.processInfo.systemUptime;
@@ -148,12 +149,12 @@ static unsigned tv104SendEncoded(TV102Socket wire, void (^log)(NSString *), BOOL
             CVPixelBufferRef pixel = NULL;
             CVReturn result = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(kCFAllocatorDefault,
                 pool, (__bridge CFDictionaryRef)poolLimit, &pixel);
-            if (result != kCVReturnSuccess || !pixel || !tv104Draw(pixel, i)) {
+            if (result != kCVReturnSuccess || !pixel || !(drawFrame ? drawFrame(pixel) : tv104Draw(pixel, i))) {
                 if (pixel) CVPixelBufferRelease(pixel);
                 reason = @"frame-source";
                 break;
             }
-            BOOL reset = i == 0 || i == TV104Frames / 2;
+            BOOL reset = i == 0 || i == target / 2;
             NSDictionary *options = reset ? @{(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES} : nil;
             NSTimeInterval encodeStart = NSProcessInfo.processInfo.systemUptime;
             status = VTCompressionSessionEncodeFrame(encoder, pixel, CMTimeMake(i, TV104FPS),
@@ -191,14 +192,15 @@ static unsigned tv104SendEncoded(TV102Socket wire, void (^log)(NSString *), BOOL
     if (output.sample) CFRelease(output.sample);
     uint8_t digest[TV104DigestBytes];
     CC_SHA256_Final(digest, &hash);
-    BOOL end = !cancelled() && sent == TV104Frames && tv104Finish(
+    BOOL end = !cancelled() && sent == target && tv104Finish(
         wire, 1, sent, bytes, digest, tv102Milliseconds() + 5000);
-    if (sent == TV104Frames && !end) reason = @"end-unconfirmed";
+    if (sent == target && !end) reason = @"end-unconfirmed";
     BOOL stopped = cancelled();
     if (stopped) reason = @"cancelled";
     BOOL pass = end && !stopped;
-    log([NSString stringWithFormat:@"SUMMARY result=%@ reason=%@ encoded=%u sent=%u/120 updates=%u callbacks=%u resets=%u bitstreamBytes=%llu bitstreamSHA256=%@ endVerified=%d codecStatus=%d avgEncodeMs=%.2f maxEncodeMs=%.2f elapsed=%.3fs hardwareActive=unknown",
-        pass ? @"PASS" : stopped ? @"CANCELLED" : @"FAIL", reason, encoded, sent, sent,
+    if (wire.live && tv102Milliseconds() >= deadline && !end && !stopped) reason = @"session-timeout";
+    log([NSString stringWithFormat:@"SUMMARY result=%@ reason=%@ encoded=%u sent=%u/%u updates=%u callbacks=%u resets=%u bitstreamBytes=%llu bitstreamSHA256=%@ endVerified=%d codecStatus=%d avgEncodeMs=%.2f maxEncodeMs=%.2f elapsed=%.3fs hardwareActive=unknown",
+        pass ? @"PASS" : stopped ? @"CANCELLED" : @"FAIL", reason, encoded, sent, target, sent,
         output.callbacks, resets, (unsigned long long)bytes, tv104Hex(digest), end, (int)status,
         encoded ? encodeTotal / encoded : 0, encodeMax, NSProcessInfo.processInfo.systemUptime - start]);
     return pass ? sent : 0;

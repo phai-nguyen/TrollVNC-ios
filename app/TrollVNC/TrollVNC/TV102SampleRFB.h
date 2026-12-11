@@ -17,13 +17,15 @@
 #define TV102_UPDATES 122
 #define TV102_NAME_PREFIX "TrollVNC-Sample50/"
 #define TV104_NAME_PREFIX "TrollVNC-Encode50/"
+#define TV105_NAME_PREFIX "TrollVNC-LiveAV50/"
+#define TV105_CASE "TVNC-LIVE50-001"
 #define TV102_ID_BYTES 36
 #define TV102_NAME_BYTES (sizeof(TV102_NAME_PREFIX)-1+TV102_ID_BYTES)
 
 typedef int (*TV102Cancel)(void *);
 typedef int (*TV102Auth)(void *, const uint8_t challenge[16], uint8_t response[16]);
 typedef int (*TV102IO)(void *,void *,const void *,size_t,int64_t);
-typedef struct { int fd; TV102Cancel cancelled; void *context; TV102IO io; void *ioContext; int runtime; } TV102Socket;
+typedef struct { int fd; TV102Cancel cancelled; void *context; TV102IO io; void *ioContext; int runtime; int live; } TV102Socket;
 
 static inline int64_t tv102Milliseconds(void) {
     struct timespec t;
@@ -116,7 +118,7 @@ static const char tv102Version[]="RFB 003.008\n";
 static inline const char *tv102ServerHandshake(TV102Socket s,const char *id,const uint8_t challenge[16],TV102Auth auth,void *authContext) {
     int64_t deadline=tv102Milliseconds()+5000;
     uint8_t input[16]; const uint8_t security[]={1,2};
-    if (s.runtime && !s.io) return "tls-required";
+    if ((s.runtime || s.live) && !s.io) return "tls-required";
     if (!tv102UUID(id)) return "session-id";
     if (!tv102Write(s,tv102Version,12,deadline) || !tv102Read(s,input,12,deadline)) return "version-io";
     if (memcmp(input,tv102Version,12)) return "version";
@@ -131,7 +133,7 @@ static inline const char *tv102ServerHandshake(TV102Socket s,const char *id,cons
     const uint8_t accepted[4]={0};
     if (!tv102Write(s,accepted,4,deadline)||!tv102Read(s,input,1,deadline)) return "client-init";
     if (!tv102Write(s,tv102Init,sizeof(tv102Init),deadline)||
-        !tv102Write(s,s.runtime?TV104_NAME_PREFIX:TV102_NAME_PREFIX,sizeof(TV102_NAME_PREFIX)-1,deadline)||
+        !tv102Write(s,s.live?TV105_NAME_PREFIX:s.runtime?TV104_NAME_PREFIX:TV102_NAME_PREFIX,sizeof(TV102_NAME_PREFIX)-1,deadline)||
         !tv102Write(s,id,TV102_ID_BYTES,deadline)) return "server-init";
     uint8_t encodings[4];
     // Our sample viewer sends SetEncodings as its first command. No other commands are accepted.
@@ -200,7 +202,7 @@ static inline const char *tv102ClientHandshake(TV102Socket s,char id[TV102_ID_BY
     if (!tv102Write(s,&shared,1,deadline)||!tv102Read(s,input,24,deadline)||
         memcmp(input,tv102Init,4)||tv101BE32(input+20)!=TV102_NAME_BYTES) return "not-sample-server";
     char name[TV102_NAME_BYTES+1]={0};
-    if (!tv102Read(s,name,TV102_NAME_BYTES,deadline)||memcmp(name,s.runtime?TV104_NAME_PREFIX:TV102_NAME_PREFIX,sizeof(TV102_NAME_PREFIX)-1)) return "not-sample-server";
+    if (!tv102Read(s,name,TV102_NAME_BYTES,deadline)||memcmp(name,s.live?TV105_NAME_PREFIX:s.runtime?TV104_NAME_PREFIX:TV102_NAME_PREFIX,sizeof(TV102_NAME_PREFIX)-1)) return "not-sample-server";
     memcpy(id,name+sizeof(TV102_NAME_PREFIX)-1,TV102_ID_BYTES+1);
     if (!tv102UUID(id)) return "session-id";
     const uint8_t encodings[]={2,0,0,1,0,0,0,50};

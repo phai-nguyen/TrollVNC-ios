@@ -174,7 +174,7 @@ static void tv102ServerRejected(void *context,unsigned attempt,const char *error
                 }
                 log(@"NEGOTIATED encoding=50 input=disabled");
                 if(runtime){
-                    unsigned completed=tv104SendEncoded(peer,log,cancelled);
+                    unsigned completed=tv104SendEncoded(peer,log,cancelled,nil);
                     reason=completed==TV104Frames?@"complete":@"encoded-transfer";
                     frames=completed;
                     break;
