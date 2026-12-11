@@ -10,6 +10,7 @@ typedef struct {
     CVPixelBufferRef pixel;
     int width, height;
     unsigned frames;
+    uint64_t windowStart, captureStart, windowFrames, windowBytes, windowEncode, windowWrite;
 } TV106Encoder;
 
 static void tv106ResetEncoder(TV106Encoder *state) {
@@ -22,6 +23,8 @@ static void tv106ResetEncoder(TV106Encoder *state) {
     state->pixel = NULL;
     state->width = state->height = 0;
     state->frames = 0;
+    state->windowStart = state->windowFrames = state->windowBytes = 0;
+    state->captureStart = state->windowEncode = state->windowWrite = 0;
 }
 
 static bool tv106Configure(TV106Encoder *state, int width, int height) {
@@ -94,7 +97,7 @@ static NSData *tv106Encode(TV106Encoder *state, const char *bgra, int stride, in
             }
         });
     if (code == noErr) code = VTCompressionSessionCompleteFrames(state->encoder, kCMTimeInvalid);
-    *reset = key;
+    *reset = state->frames == 0;
     *encodeNanos = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start;
     if (code != noErr || !bytes.length) return nil;
     state->frames++;

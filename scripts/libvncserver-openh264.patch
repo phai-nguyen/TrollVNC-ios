@@ -54,17 +54,14 @@
      updateCopyRegion = sraRgnCreateRgn(cl->copyRegion);
      sraRgnAnd(updateCopyRegion,cl->requestedRegion);
      tmpRegion = sraRgnCreateRgn(cl->requestedRegion);
-@@ -3581,6 +3607,24 @@
+@@ -3581,6 +3607,21 @@
              rfbScaledCorrection(cl->screen, cl->scaledScreen, &x, &y, &w, &h, "rfbSendFramebufferUpdate");
  
          switch (cl->preferredEncoding) {
 +        case trollVNCEncodingH264: {
 +            int result = 0;
-+            if (x == 0 && y == 0 && w == cl->screen->width && h == cl->screen->height) {
-+                if (!rfbSendUpdateBuf(cl))
-+                    goto updateFailed;
++            if (x == 0 && y == 0 && w == cl->screen->width && h == cl->screen->height)
 +                result = tv106WriteH264(cl, w, h);
-+            }
 +            if (result < 0) {
 +                rfbCloseClient(cl);
 +                goto updateFailed;

@@ -253,7 +253,7 @@ static NSBundle *tvLocalizationBundle(void) {
         NSBundle *resBundle = tvResourceBundle();
 
         NSArray<NSString *> *languages =
-            [[NSUserDefaults standardUserDefaults] objectForKey:@"AppleLanguages"] ?: @"en";
+            [[NSUserDefaults standardUserDefaults] stringArrayForKey:@"AppleLanguages"] ?: @[@"en"];
 
         NSString *localizablePath = nil;
         for (NSString *localization in [NSBundle preferredLocalizationsFromArray:[resBundle localizations]
@@ -1658,6 +1658,10 @@ NS_INLINE void unlockAllClientsBlocking(void) {
     rfbReleaseClientIterator(it);
 }
 
+#if defined(TV106_RFB_H264)
+static std::atomic<uint64_t> gCapturedFrames{0};
+#endif
+
 static void handleFramebuffer(CMSampleBufferRef sampleBuffer) {
 
 #if DEBUG
@@ -1878,9 +1882,10 @@ static void handleFramebuffer(CMSampleBufferRef sampleBuffer) {
 #endif
 
 #ifdef THEBOOTSTRAP
-    // Probe copies the completed BGRA back buffer before the normal RFB swap.
-    // No H.264 data is sent or persisted; RFB remains the sole transport.
-    if (gBytesPerPixel == 4)
+    // The standalone benchmark must be explicitly enabled when profiling.
+    static const bool runProbe = getenv("TVNC_H264_PROBE") &&
+                                 strcmp(getenv("TVNC_H264_PROBE"), "1") == 0;
+    if (runProbe && gBytesPerPixel == 4)
         TVH264ProbeSubmit((const uint8_t *)dstBuf.data, (int)dstBuf.width, (int)dstBuf.height, dstBuf.rowBytes);
 #endif
 
@@ -1892,6 +1897,9 @@ static void handleFramebuffer(CMSampleBufferRef sampleBuffer) {
 
     lockAllClientsBlocking();
     swapBuffers();
+#if defined(TV106_RFB_H264)
+    gCapturedFrames.fetch_add(1, std::memory_order_relaxed);
+#endif
     rfbMarkRectAsModified(gScreen, 0, 0, gWidth, gHeight);
     unlockAllClientsBlocking();
 
@@ -2182,7 +2190,7 @@ extern "C" int tv106WriteH264(rfbClientPtr cl, int width, int height) {
         NSData *payload = tv106Encode(&client->h264, cl->screen->frameBuffer,
             cl->screen->paddedWidthInBytes, width, height, &reset, &nanos);
         if (!payload) {
-            TVLog(@"V10.6 RFB50 client=%s fallback=raw reason=encode", client->clientId8);
+            TVLog(@"V10.7 RFB50 client=%s fallback=raw reason=encode", client->clientId8);
             tv106ResetEncoder(&client->h264);
             return 0;
         }
@@ -2191,14 +2199,44 @@ extern "C" int tv106WriteH264(rfbClientPtr cl, int width, int height) {
         rect.r.h = htons((uint16_t)height);
         rect.encoding = htonl(50);
         uint32_t wire[2] = { htonl((uint32_t)payload.length), htonl(reset ? 1 : 0) };
-        if (rfbWriteExact(cl, (const char *)&rect, sz_rfbFramebufferUpdateRectHeader) <= 0 ||
-            rfbWriteExact(cl, (const char *)wire, sizeof(wire)) <= 0 ||
-            rfbWriteExact(cl, (const char *)payload.bytes, (int)payload.length) <= 0) return -1;
+        // Keep the RFB update prefix and H.264 rectangle together under
+        // rfbWriteExact's output lock. Preserve the prefix on encode fallback.
+        NSMutableData *update = [NSMutableData dataWithCapacity:cl->ublen + sizeof(rect) + sizeof(wire) + payload.length];
+        [update appendBytes:cl->updateBuf length:cl->ublen];
+        [update appendBytes:&rect length:sz_rfbFramebufferUpdateRectHeader];
+        [update appendBytes:wire length:sizeof(wire)];
+        [update appendData:payload];
+        uint64_t beforeWrite = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        if (rfbWriteExact(cl, (const char *)update.bytes, (int)update.length) <= 0) {
+            const int error = errno;
+            TVLog(@"V10.7 RFB50 client=%s phase=write errno=%d bytes=%zu", client->clientId8, error, update.length);
+            return -1;
+        }
+        cl->ublen = 0;
         rfbStatRecordEncodingSent(cl, 50, (int)payload.length + 20, width * height * 4);
-        if (client->h264.frames == 1 || client->h264.frames % 120 == 0) {
-            TVLog(@"V10.6 RFB50 client=%s source=rfb size=%dx%d frames=%u bytes=%zu reset=%d encodeMs=%.2f viewOnly=%d",
-                client->clientId8, width, height, client->h264.frames, payload.length, (int)reset,
-                nanos / 1000000.0, cl->viewOnly || gViewOnly);
+        uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        uint64_t captured = gCapturedFrames.load(std::memory_order_relaxed);
+        TV106Encoder &stats = client->h264;
+        if (reset) {
+            stats.windowStart = now;
+            stats.captureStart = captured;
+            TVLog(@"V10.7 RFB50 client=%s phase=context size=%dx%d frames=%u viewOnly=%d",
+                client->clientId8, width, height, stats.frames, cl->viewOnly || gViewOnly);
+        } else {
+            stats.windowFrames++;
+            stats.windowBytes += update.length;
+            stats.windowEncode += nanos;
+            stats.windowWrite += now - beforeWrite;
+            double seconds = (now - stats.windowStart) / 1000000000.0;
+            if (seconds >= 2.0) {
+                TVLog(@"V10.7 RFB50 client=%s phase=stats captureFPS=%.1f sendFPS=%.1f encodeMs=%.2f writeMs=%.2f Mbps=%.2f",
+                    client->clientId8, (captured - stats.captureStart) / seconds, stats.windowFrames / seconds,
+                    stats.windowEncode / (stats.windowFrames * 1000000.0), stats.windowWrite / (stats.windowFrames * 1000000.0),
+                    stats.windowBytes * 8.0 / (seconds * 1000000.0));
+                stats.windowStart = now;
+                stats.captureStart = captured;
+                stats.windowFrames = stats.windowBytes = stats.windowEncode = stats.windowWrite = 0;
+            }
         }
         return 1;
     }
@@ -3190,6 +3228,8 @@ static void clientGoneHook(rfbClientPtr cl) {
             removeKey = [NSString stringWithUTF8String:st->clientId8];
         }
 #if defined(TV106_RFB_H264)
+        if (st->h264.frames)
+            TVLog(@"V10.7 RFB50 client=%s phase=closed frames=%u", st->clientId8, st->h264.frames);
         tv106ResetEncoder(&st->h264);
 #endif
         free(st);

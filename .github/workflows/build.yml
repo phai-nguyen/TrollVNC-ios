@@ -290,6 +290,11 @@ jobs:
             tipa="${packages[0]}"
             unzip -tq "$tipa"
             unzip -Z1 "$tipa" | grep -E '^Payload/[^/]+\.app/Info\.plist$'
+            unzip -Z1 "$tipa" > diagnostics/tipa-files.txt
+            grep -E '^Payload/[^/]+\.app/vi\.lproj/Main\.strings$' diagnostics/tipa-files.txt || exit 1
+            for table in Root Localizable; do
+              grep -E "^Payload/[^/]+\.app/TrollVNCPrefs\.bundle/vi\.lproj/$table\.strings$" diagnostics/tipa-files.txt || exit 1
+            done
             shasum -a 256 "$tipa"
             ls -lh "$tipa"
           } 2>&1 | tee diagnostics/tipa-validation.log
