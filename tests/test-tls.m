@@ -3,6 +3,8 @@
 #import "TV102SampleAuth.inc"
 #import "TV103TLS.inc"
 #import "TV103Finish.h"
+#import "TV104Wire.h"
+#import <CommonCrypto/CommonDigest.h>
 #include <assert.h>
 static const char *sid="C56A3D6A-466A-446A-A15C-A54790FFF34E";
 static TV103TLS *connectTo(TV103Listener *l,NSData *key){return tv103Connect(@"127.0.0.1",l.port,key,^BOOL{return NO;});}
@@ -56,6 +58,78 @@ static void rejectMalformedEnd(void){
     assert(!tv103FinishClient(wire,tv102Milliseconds()+5000));[c close];
     assert(tv103Wait(done,tv102Milliseconds()+5000,nil));[l close];
 }
+static void runtimeSession(NSData *fixture) {
+    NSData *key = tv103Key(tv103NewPassword());
+    TV103Listener *listener = [[TV103Listener alloc] initWithPort:0 key:key];
+    assert([listener ready:tv102Milliseconds()+5000 cancelled:nil]);
+    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        TV103TLS *server = [listener accept:tv102Milliseconds()+5000 cancelled:nil];
+        assert(server && [server ready:tv102Milliseconds()+5000]);
+        TV102Socket wire = {.fd=-1,.io=tv103IO,.ioContext=(__bridge void *)server,.runtime=1};
+        NSString *code = tv103InnerCode(key);
+        uint8_t challenge[16];
+        arc4random_buf(challenge,sizeof(challenge));
+        assert(!tv102ServerHandshake(wire,sid,challenge,tv102AuthResponse,(void *)code.UTF8String));
+        size_t offset = 0;
+        unsigned frames = 0;
+        uint64_t bytes = 0;
+        CC_SHA256_CTX hash;
+        CC_SHA256_Init(&hash);
+        while (offset < fixture.length) {
+            TV101Rect rect;
+            assert(tv101ReadUpdate(fixture.bytes,fixture.length,&offset,&rect)==1);
+            if (!rect.length) continue;
+            uint8_t header[TV104HeaderBytes];
+            unsigned flags = frames == 0 ? 2 : frames == TV104Frames/2 ? 1 : 0;
+            tv104WriteHeader(header,(uint32_t)rect.length,flags);
+            int64_t deadline = tv102Milliseconds()+5000;
+            assert(tv102ReceiveRequest(wire,deadline));
+            assert(tv102Write(wire,header,3,deadline));
+            assert(tv102Write(wire,header+3,sizeof(header)-3,deadline));
+            assert(tv102Write(wire,rect.data,rect.length,deadline));
+            frames++;
+            bytes += rect.length;
+            CC_SHA256_Update(&hash,rect.data,(CC_LONG)rect.length);
+        }
+        uint8_t digest[TV104DigestBytes];
+        CC_SHA256_Final(digest,&hash);
+        assert(tv104Finish(wire,1,frames,bytes,digest,tv102Milliseconds()+5000));
+        [server close];
+        dispatch_semaphore_signal(finished);
+    });
+    TV103TLS *client = connectTo(listener,key);
+    assert(client && [client ready:tv102Milliseconds()+5000]);
+    TV102Socket wire = {.fd=-1,.io=tv103IO,.ioContext=(__bridge void *)client,.runtime=1};
+    char id[37] = {0};
+    NSString *code = tv103InnerCode(key);
+    assert(!tv102ClientHandshake(wire,id,tv102AuthResponse,(void *)code.UTF8String));
+    assert(!strcmp(id,sid));
+    CC_SHA256_CTX hash;
+    CC_SHA256_Init(&hash);
+    uint64_t bytes = 0;
+    for (unsigned i = 0; i < TV104Frames; i++) {
+        uint8_t header[TV104HeaderBytes];
+        uint32_t length = 0, flags = 0;
+        int64_t deadline = tv102Milliseconds()+5000;
+        assert(tv102RequestUpdate(wire,i,deadline));
+        assert(tv102Read(wire,header,sizeof(header),deadline));
+        assert(tv104ReadHeader(header,&length,&flags));
+        NSMutableData *payload = [NSMutableData dataWithLength:length];
+        assert(tv102Read(wire,payload.mutableBytes,payload.length,deadline));
+        assert(flags == (i == 0 ? 2 : i == TV104Frames/2 ? 1 : 0));
+        CC_SHA256_Update(&hash,payload.bytes,(CC_LONG)payload.length);
+        bytes += payload.length;
+    }
+    uint8_t digest[TV104DigestBytes];
+    CC_SHA256_Final(digest,&hash);
+    assert(bytes==65370);
+    assert(tv104Finish(wire,0,TV104Frames,bytes,digest,tv102Milliseconds()+5000));
+    assert(tv103Wait(finished,tv102Milliseconds()+5000,nil));
+    [client close];
+    [listener close];
+}
+
 int main(int argc,char **argv){@autoreleasepool{
     assert(argc==2);NSData *fixture=[NSData dataWithContentsOfFile:@(argv[1])];assert(fixture.length==68298);
     assert(!tv103Key(@"12345678"));assert(!tv103Key([@"g" stringByPaddingToLength:64 withString:@"g" startingAtIndex:0]));
@@ -68,6 +142,8 @@ int main(int argc,char **argv){@autoreleasepool{
     assert(tv103Wait(done,tv102Milliseconds()+5000,nil));[l close];
     assert(!tv103Wait(dispatch_semaphore_create(0),tv102Milliseconds()+1000,^BOOL{return YES;}));
     rejectMalformedEnd();
+    runtimeSession(fixture);
+    puts("V10.4 wire PASS: runtime profile, split header, 120 variable lengths, reset flags, dynamic END digest");
     for(unsigned i=0;i<3;i++)fixtureSession(fixture,i==1);
     puts("TLS50 HOST PASS wrong-key rejected; 3 x 120 frames; exact bytes; split header; Fence end; reject wrong digest; cancel");
 }return 0;}
