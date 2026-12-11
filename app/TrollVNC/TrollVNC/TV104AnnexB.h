@@ -34,7 +34,7 @@ static NSData *tv104AnnexB(CMSampleBufferRef sample, BOOL requireIDR, BOOL *isID
             [annexB appendBytes:bytes length:n];
         }
     }
-    const uint8_t *bytes = raw.bytes;
+    const uint8_t *bytes = (const uint8_t *)raw.bytes;
     size_t position = 0;
     while (position < length) {
         if ((size_t)prefixBytes > length - position) return nil;
