@@ -259,6 +259,21 @@ jobs:
             xmllint --noout app/TrollVNC/TrollVNC/Base.lproj/LaunchScreen.storyboard
           } 2>&1 | tee diagnostics/interface-builder.log
 
+      - name: Check out matching LibVNCServer source
+        if: matrix.scheme == 'bootstrap'
+        uses: actions/checkout@v4
+        with:
+          repository: LibVNC/libvncserver
+          ref: 722c7f8f448b606130b47b6b93ae52909e2d85df
+          path: VNCServerSource
+          persist-credentials: false
+
+      - name: Build experimental RFB H.264 sender
+        if: matrix.scheme == 'bootstrap'
+        run: |
+          bash scripts/build-vnc-openh264.sh
+          echo "TV106_VNCSERVER_ARCHIVE=$GITHUB_WORKSPACE/build-vnc-openh264/libvncserver.a" >> "$GITHUB_ENV"
+
       - name: Build package (${{ matrix.scheme }})
         timeout-minutes: 45
         run: |

@@ -1,0 +1,81 @@
+--- a/src/libvncserver/rfbserver.c
++++ b/src/libvncserver/rfbserver.c
+@@ -38,6 +38,11 @@
+ #include <rfb/rfbregion.h>
+ #include "private.h"
+ #include "rfb/rfbconfig.h"
++
++// Experimental Open H.264 sender supplied by the TrollVNC executable.
++// Return zero before writing any bytes to allow a full Raw fallback.
++enum { trollVNCEncodingH264 = 50 };
++extern int tv106WriteH264(rfbClientPtr cl, int width, int height);
+ 
+ #ifdef LIBVNCSERVER_HAVE_FCNTL_H
+ #include <fcntl.h>
+@@ -2410,6 +2415,10 @@
+ 
+             switch (enc) {
+ 
++            case trollVNCEncodingH264:
++                if (i == 0 && !cl->reverseConnection && !cl->sslctx && !cl->wsctx)
++                    cl->preferredEncoding = trollVNCEncodingH264;
++                break;
+             case rfbEncodingCopyRect:
+ 		cl->useCopyRect = TRUE;
+                 break;
+@@ -2625,6 +2634,8 @@
+ 
+ 
+ 
++        if (cl->preferredEncoding == trollVNCEncodingH264)
++            cl->useCopyRect = FALSE;
+         if (cl->preferredEncoding == -1) {
+             if (lastPreferredEncoding==-1) {
+                 cl->preferredEncoding = rfbEncodingRaw;
+@@ -3354,6 +3365,21 @@
+      * updateCopyRegion to this.
+      */
+ 
++    if (cl->preferredEncoding == trollVNCEncodingH264) {
++        sraRegionPtr full = sraRgnCreateRect(0, 0, cl->screen->width, cl->screen->height);
++        sraRegionPtr remainder = sraRgnCreateRgn(full);
++        sraRgnSubtract(remainder, cl->requestedRegion);
++        if (cl->scaledScreen == cl->screen && sraRgnEmpty(remainder)) {
++            sraRgnDestroy(updateRegion);
++            updateRegion = full;
++        } else {
++            sraRgnDestroy(full);
++            if (!sraRgnEmpty(updateRegion))
++                cl->preferredEncoding = rfbEncodingRaw;
++        }
++        sraRgnDestroy(remainder);
++    }
++
+     updateCopyRegion = sraRgnCreateRgn(cl->copyRegion);
+     sraRgnAnd(updateCopyRegion,cl->requestedRegion);
+     tmpRegion = sraRgnCreateRgn(cl->requestedRegion);
+@@ -3581,6 +3607,24 @@
+             rfbScaledCorrection(cl->screen, cl->scaledScreen, &x, &y, &w, &h, "rfbSendFramebufferUpdate");
+ 
+         switch (cl->preferredEncoding) {
++        case trollVNCEncodingH264: {
++            int result = 0;
++            if (x == 0 && y == 0 && w == cl->screen->width && h == cl->screen->height) {
++                if (!rfbSendUpdateBuf(cl))
++                    goto updateFailed;
++                result = tv106WriteH264(cl, w, h);
++            }
++            if (result < 0) {
++                rfbCloseClient(cl);
++                goto updateFailed;
++            }
++            if (result == 0) {
++                cl->preferredEncoding = rfbEncodingRaw;
++                if (!rfbSendRectEncodingRaw(cl, x, y, w, h))
++                    goto updateFailed;
++            }
++            break;
++        }
+ 	case -1:
+         case rfbEncodingRaw:
+             if (!rfbSendRectEncodingRaw(cl, x, y, w, h))

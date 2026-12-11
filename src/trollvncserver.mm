@@ -2144,6 +2144,10 @@ NS_INLINE CGPoint vncPointToDevicePoint(int vx, int vy) {
 #define CLIENT_ID_LEN 8
 
 // Per-client state stored in cl->clientData to avoid cross-client conflicts.
+#if defined(TV106_RFB_H264)
+#import "TV106RFBH264.inc"
+#endif
+
 typedef struct {
     int lastButtonMask;                // last received pointer button mask from this client
     double wheelAccumPx;               // accumulated scroll in pixels (+down, -up) for this client
@@ -2160,9 +2164,46 @@ typedef struct {
     uint32_t updateStartBytes;
     unsigned int updateCount;
 #endif
+#if defined(TV106_RFB_H264)
+    TV106Encoder h264;
+#endif
 } TVClientState;
 
 NS_INLINE TVClientState *tvGetClientState(rfbClientPtr cl) { return cl ? (TVClientState *)cl->clientData : NULL; }
+
+#if defined(TV106_RFB_H264)
+// Called only by the patched LibVNCServer rectangle writer, with the send lock held.
+extern "C" int tv106WriteH264(rfbClientPtr cl, int width, int height) {
+    @autoreleasepool {
+        TVClientState *client = tvGetClientState(cl);
+        if (!client || cl->screen->bitsPerPixel != 32) return 0;
+        BOOL reset = NO;
+        uint64_t nanos = 0;
+        NSData *payload = tv106Encode(&client->h264, cl->screen->frameBuffer,
+            cl->screen->paddedWidthInBytes, width, height, &reset, &nanos);
+        if (!payload) {
+            TVLog(@"V10.6 RFB50 client=%s fallback=raw reason=encode", client->clientId8);
+            tv106ResetEncoder(&client->h264);
+            return 0;
+        }
+        rfbFramebufferUpdateRectHeader rect = {};
+        rect.r.w = htons((uint16_t)width);
+        rect.r.h = htons((uint16_t)height);
+        rect.encoding = htonl(50);
+        uint32_t wire[2] = { htonl((uint32_t)payload.length), htonl(reset ? 1 : 0) };
+        if (rfbWriteExact(cl, (const char *)&rect, sz_rfbFramebufferUpdateRectHeader) <= 0 ||
+            rfbWriteExact(cl, (const char *)wire, sizeof(wire)) <= 0 ||
+            rfbWriteExact(cl, (const char *)payload.bytes, (int)payload.length) <= 0) return -1;
+        rfbStatRecordEncodingSent(cl, 50, (int)payload.length + 20, width * height * 4);
+        if (client->h264.frames == 1 || client->h264.frames % 120 == 0) {
+            TVLog(@"V10.6 RFB50 client=%s source=rfb size=%dx%d frames=%u bytes=%zu reset=%d encodeMs=%.2f viewOnly=%d",
+                client->clientId8, width, height, client->h264.frames, payload.length, (int)reset,
+                nanos / 1000000.0, cl->viewOnly || gViewOnly);
+        }
+        return 1;
+    }
+}
+#endif
 
 #if DEBUG
 static uint64_t threadCpuTimeNs(void) {
@@ -3148,6 +3189,9 @@ static void clientGoneHook(rfbClientPtr cl) {
         if (st->clientId8[0] != '\0') {
             removeKey = [NSString stringWithUTF8String:st->clientId8];
         }
+#if defined(TV106_RFB_H264)
+        tv106ResetEncoder(&st->h264);
+#endif
         free(st);
         cl->clientData = NULL;
     }

@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#pragma once
+
+static NSData *tv104AnnexB(CMSampleBufferRef sample, BOOL requireIDR, BOOL *isIDR) {
+    CMFormatDescriptionRef format = CMSampleBufferGetFormatDescription(sample);
+    size_t sets = 0;
+    int prefixBytes = 0;
+    if (!format || CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+            format, 0, NULL, NULL, &sets, &prefixBytes) != noErr ||
+        (prefixBytes != 1 && prefixBytes != 2 && prefixBytes != 4) || sets > 8) return nil;
+
+    CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sample);
+    size_t length = block ? CMBlockBufferGetDataLength(block) : 0;
+    if (!length || length > TV101_MAX_AU) return nil;
+
+    NSMutableData *raw = [NSMutableData dataWithLength:length];
+    if (CMBlockBufferCopyDataBytes(block, 0, length, raw.mutableBytes) != noErr) return nil;
+    NSMutableData *annexB = [NSMutableData dataWithCapacity:length];
+    const uint8_t start[] = {0,0,0,1};
+    BOOL sps = NO, pps = NO, slice = NO;
+    *isIDR = NO;
+    if (requireIDR) {
+        for (size_t i = 0; i < sets; i++) {
+            const uint8_t *bytes = NULL;
+            size_t n = 0;
+            if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                    format, i, &bytes, &n, NULL, NULL) != noErr ||
+                !bytes || !n || n > 65536) return nil;
+            unsigned type = bytes[0] & 31;
+            if (type != 7 && type != 8) return nil;
+            sps |= type == 7;
+            pps |= type == 8;
+            [annexB appendBytes:start length:sizeof(start)];
+            [annexB appendBytes:bytes length:n];
+        }
+    }
+    const uint8_t *bytes = raw.bytes;
+    size_t position = 0;
+    while (position < length) {
+        if ((size_t)prefixBytes > length - position) return nil;
+        uint32_t n = 0;
+        for (int i = 0; i < prefixBytes; i++) n = (n << 8) | bytes[position++];
+        if (!n || n > length - position || (bytes[position] & 128)) return nil;
+        unsigned type = bytes[position] & 31;
+        if (type == 1 || type == 5 || type == 6 || type == 9) {
+            if (annexB.length + sizeof(start) + n > TV101_MAX_AU) return nil;
+            [annexB appendBytes:start length:sizeof(start)];
+            [annexB appendBytes:bytes + position length:n];
+            slice |= type == 1 || type == 5;
+            *isIDR |= type == 5;
+        } else if (type != 7 && type != 8 && type != 12) {
+            return nil;
+        }
+        position += n;
+    }
+    return slice && (!requireIDR || (*isIDR && sps && pps)) ? annexB : nil;
+}
+
