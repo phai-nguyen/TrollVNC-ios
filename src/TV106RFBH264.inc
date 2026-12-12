@@ -10,6 +10,9 @@ typedef struct {
     CVPixelBufferRef pixel;
     int width, height;
     unsigned frames;
+    uint64_t lastKeyNs;
+    uint64_t captureWorkStart, publishWaitStart, windowDefer, windowSendLock;
+    uint64_t deferNs, sendLockNs;
     uint64_t windowStart, captureStart, windowFrames, windowBytes, windowEncode, windowWrite;
 } TV106Encoder;
 
@@ -23,11 +26,14 @@ static void tv106ResetEncoder(TV106Encoder *state) {
     state->pixel = NULL;
     state->width = state->height = 0;
     state->frames = 0;
+    state->lastKeyNs = 0;
+    state->captureWorkStart = state->publishWaitStart = 0;
+    state->windowDefer = state->windowSendLock = 0;
     state->windowStart = state->windowFrames = state->windowBytes = 0;
     state->captureStart = state->windowEncode = state->windowWrite = 0;
 }
 
-static bool tv106Configure(TV106Encoder *state, int width, int height) {
+static bool tv106Configure(TV106Encoder *state, int width, int height, int fps) {
     tv106ResetEncoder(state);
     // Pad up to the next even pixel for the encoder. RFB keeps the original dimensions.
     int evenWidth = (width + 1) & ~1;
@@ -42,8 +48,9 @@ static bool tv106Configure(TV106Encoder *state, int width, int height) {
         (__bridge NSString *)kVTCompressionPropertyKey_RealTime: @YES,
         (__bridge NSString *)kVTCompressionPropertyKey_AllowFrameReordering: @NO,
         (__bridge NSString *)kVTCompressionPropertyKey_ProfileLevel: (__bridge NSString *)kVTProfileLevel_H264_Baseline_AutoLevel,
-        (__bridge NSString *)kVTCompressionPropertyKey_ExpectedFrameRate: @30,
-        (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameInterval: @60,
+        (__bridge NSString *)kVTCompressionPropertyKey_ExpectedFrameRate: @(fps),
+        (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameInterval: @(fps * 2),
+        (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: @2,
         (__bridge NSString *)kVTCompressionPropertyKey_AverageBitRate: @3000000
     };
     if (code == noErr) code = VTSessionSetProperties(state->encoder, (__bridge CFDictionaryRef)settings);
@@ -75,15 +82,15 @@ static bool tv106CopyPixels(TV106Encoder *state, const char *bgra, int stride) {
 }
 
 static NSData *tv106Encode(TV106Encoder *state, const char *bgra, int stride, int width, int height,
-                           BOOL *reset, uint64_t *encodeNanos) {
+                           int fps, BOOL *reset, uint64_t *encodeNanos) {
     if (width <= 0 || height <= 0 || width > 4096 || height > 4096 ||
         (size_t)width * height > 3000000) return nil;
     uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if ((!state->encoder || state->width != width || state->height != height) &&
-        !tv106Configure(state, width, height)) return nil;
+        !tv106Configure(state, width, height, fps)) return nil;
     if (!tv106CopyPixels(state, bgra, stride)) return nil;
 
-    BOOL key = state->frames % 60 == 0;
+    BOOL key = !state->lastKeyNs || start - state->lastKeyNs >= 2000000000ULL;
     __block NSData *bytes = nil;
     VTEncodeInfoFlags info = 0;
     NSDictionary *force = key ? @{(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES} : nil;
@@ -100,6 +107,7 @@ static NSData *tv106Encode(TV106Encoder *state, const char *bgra, int stride, in
     *reset = state->frames == 0;
     *encodeNanos = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start;
     if (code != noErr || !bytes.length) return nil;
+    if (key) state->lastKeyNs = start;
     state->frames++;
     return bytes;
 }

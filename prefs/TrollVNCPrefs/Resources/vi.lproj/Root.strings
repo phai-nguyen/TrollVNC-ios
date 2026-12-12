@@ -105,3 +105,5 @@
 "Wheel Step (px)" = "Bước cuộn (px)";
 "Wheel Tuning" = "Tinh chỉnh cuộn";
 "To unblock previously blocked clients, restart the VNC service. The temporary block list is cleared on service restart." = "Khởi động lại dịch vụ VNC để bỏ chặn máy khách. Danh sách chặn tạm thời sẽ được xóa.";
+
+"Reduce H.264 send delay" = "Giảm thời gian chờ gửi H.264";

@@ -1,42 +1,82 @@
+diff --git a/src/libvncserver/main.c b/src/libvncserver/main.c
+index 3387d16..a103b9a 100644
+--- a/src/libvncserver/main.c
++++ b/src/libvncserver/main.c
+@@ -452,4 +452,14 @@ void rfbMarkRectAsModified(rfbScreenInfoPtr screen,int x1,int y1,int x2,int y2)
+ #if defined(LIBVNCSERVER_HAVE_LIBPTHREAD) || defined(LIBVNCSERVER_HAVE_WIN32THREADS)
+ 
++extern int tv111H264Defer(rfbClientPtr cl);
++extern void tv111SenderTiming(rfbClientPtr cl, uint64_t deferNs, uint64_t lockNs);
++
++static uint64_t tv111Now(void)
++{
++    struct timespec now;
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    return (uint64_t)now.tv_sec * 1000000000ULL + (uint64_t)now.tv_nsec;
++}
++
+ static THREAD_ROUTINE_RETURN_TYPE
+ clientOutput(void *data)
+@@ -494,5 +504,10 @@ clientOutput(void *data)
+         /* OK, now, to save bandwidth, wait a little while for more
+            updates to come along. */
+-	THREAD_SLEEP_MS(cl->screen->deferUpdateTime);
++        const int h264Defer = tv111H264Defer(cl);
++        const rfbBool h264 = h264Defer >= 0;
++        const int deferMs = h264 ? h264Defer : cl->screen->deferUpdateTime;
++        const uint64_t deferStart = h264 ? tv111Now() : 0;
++        THREAD_SLEEP_MS(deferMs);
++        const uint64_t deferred = h264 ? tv111Now() - deferStart : 0;
+ 
+         /* Now, get the region we're going to update, and remove
+@@ -506,5 +521,8 @@ clientOutput(void *data)
+         /* Now actually send the update. */
+ 	rfbIncrClientRef(cl);
++        const uint64_t lockStart = h264 ? tv111Now() : 0;
+         LOCK(cl->sendMutex);
++        if (h264)
++            tv111SenderTiming(cl, deferred, tv111Now() - lockStart);
+         rfbSendFramebufferUpdate(cl, updateRegion);
+         UNLOCK(cl->sendMutex);
 diff --git a/src/libvncserver/rfbserver.c b/src/libvncserver/rfbserver.c
-index dd0dabb..66efbd9 100644
+index dd0dabb..0d9f855 100644
 --- a/src/libvncserver/rfbserver.c
 +++ b/src/libvncserver/rfbserver.c
-@@ -39,6 +39,12 @@
- #include "private.h"
+@@ -40,4 +40,11 @@
  #include "rfb/rfbconfig.h"
-
+ 
 +// Experimental Open H.264 sender supplied by the TrollVNC executable.
 +// Return zero before writing any bytes to allow a full Raw fallback.
 +enum { trollVNCEncodingH264 = 50 };
++extern void tv111SetH264Selected(rfbClientPtr cl, rfbBool selected);
 +extern int tv106WriteH264(rfbClientPtr cl, int width, int height);
 +extern void tv106ResetH264(rfbClientPtr cl);
 +
  #ifdef LIBVNCSERVER_HAVE_FCNTL_H
  #include <fcntl.h>
- #endif
-@@ -2410,6 +2416,10 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
-
+@@ -2411,4 +2418,8 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
              switch (enc) {
-
+ 
 +            case trollVNCEncodingH264:
 +                if (i == 0 && !cl->reverseConnection && !cl->sslctx && !cl->wsctx)
 +                    cl->preferredEncoding = trollVNCEncodingH264;
 +                break;
              case rfbEncodingCopyRect:
  		cl->useCopyRect = TRUE;
-                 break;
-@@ -2625,6 +2635,8 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
-
-
-
+@@ -2626,4 +2637,6 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
+ 
+ 
 +        if (cl->preferredEncoding == trollVNCEncodingH264)
 +            cl->useCopyRect = FALSE;
          if (cl->preferredEncoding == -1) {
              if (lastPreferredEncoding==-1) {
-                 cl->preferredEncoding = rfbEncodingRaw;
-@@ -3204,6 +3216,11 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
-     if (cl->useNewFBSize && cl->newFBSizePending) {
+@@ -2647,4 +2660,5 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
+         }
+         
++        tv111SetH264Selected(cl, cl->preferredEncoding == trollVNCEncodingH264);
+ 	if (cl->enableCursorPosUpdates && !cl->enableCursorShapeUpdates) {
+ 	  rfbLog("Disabling cursor position updates for client %s\n",
+@@ -3205,4 +3219,9 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
        LOCK(cl->updateMutex);
        cl->newFBSizePending = FALSE;
 +      if (cl->preferredEncoding == trollVNCEncodingH264) {
@@ -46,11 +86,9 @@ index dd0dabb..66efbd9 100644
 +      }
        UNLOCK(cl->updateMutex);
        fu->type = rfbFramebufferUpdate;
-       fu->nRects = Swap16IfLE(1);
-@@ -3354,6 +3371,25 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
-      * updateCopyRegion to this.
+@@ -3355,4 +3374,23 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
       */
-
+ 
 +    int encoding = cl->preferredEncoding;
 +    if (cl->preferredEncoding == trollVNCEncodingH264) {
 +        sraRegionPtr full = sraRgnCreateRect(0, 0, cl->screen->width, cl->screen->height);
@@ -72,11 +110,9 @@ index dd0dabb..66efbd9 100644
 +
      updateCopyRegion = sraRgnCreateRgn(cl->copyRegion);
      sraRgnAnd(updateCopyRegion,cl->requestedRegion);
-     tmpRegion = sraRgnCreateRgn(cl->requestedRegion);
-@@ -3580,7 +3616,22 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
-         if (cl->screen!=cl->scaledScreen)
+@@ -3581,5 +3619,20 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
              rfbScaledCorrection(cl->screen, cl->scaledScreen, &x, &y, &w, &h, "rfbSendFramebufferUpdate");
-
+ 
 -        switch (cl->preferredEncoding) {
 +        switch (encoding) {
 +        case trollVNCEncodingH264: {
@@ -96,4 +132,3 @@ index dd0dabb..66efbd9 100644
 +        }
  	case -1:
          case rfbEncodingRaw:
-             if (!rfbSendRectEncodingRaw(cl, x, y, w, h))

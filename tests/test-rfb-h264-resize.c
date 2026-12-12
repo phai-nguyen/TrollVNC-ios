@@ -10,6 +10,22 @@
 
 static int resets, frames;
 
+void tv111SetH264Selected(rfbClientPtr client, rfbBool selected) {
+    (void)client;
+    (void)selected;
+}
+
+int tv111H264Defer(rfbClientPtr client) {
+    (void)client;
+    return -1;
+}
+
+void tv111SenderTiming(rfbClientPtr client, uint64_t deferNs, uint64_t lockNs) {
+    (void)client;
+    (void)deferNs;
+    (void)lockNs;
+}
+
 /* Stand in for VideoToolbox and record when the real RFB sender selects it. */
 void tv106ResetH264(rfbClientPtr client) {
     (void)client;
