@@ -69,6 +69,16 @@ env:
   HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
 
 jobs:
+  test-scale-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the ARM NEON scaler against a scalar reference
+        run: |
+          test "$(uname -m)" = aarch64
+          c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-h264-half.cpp -o "$RUNNER_TEMP/test-h264-half"
+          "$RUNNER_TEMP/test-h264-half"
+
   test-rfb-resize:
     runs-on: ubuntu-24.04
     steps:
@@ -83,6 +93,8 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror tests/test-h264-publish.cpp -o "$RUNNER_TEMP/test-h264-publish"
           "$RUNNER_TEMP/test-h264-publish"
+          c++ -std=c++17 -O2 -Wall -Wextra -Werror tests/test-h264-half.cpp -o "$RUNNER_TEMP/test-h264-half"
+          "$RUNNER_TEMP/test-h264-half"
           clang -std=c11 -Wall -Wextra -Werror tests/test-h264-window.c -o "$RUNNER_TEMP/test-h264-window"
           "$RUNNER_TEMP/test-h264-window"
       - name: Apply H.264 sender patch
@@ -102,7 +114,7 @@ jobs:
           "$RUNNER_TEMP/test-rfb-h264-resize"
 
   build:
-    needs: test-rfb-resize
+    needs: [test-rfb-resize, test-scale-arm64]
     runs-on: macos-15-intel
     timeout-minutes: 90
     defaults:

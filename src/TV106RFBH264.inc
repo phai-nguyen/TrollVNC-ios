@@ -13,7 +13,7 @@ typedef struct {
     uint64_t lastKeyNs;
     bool limitAccepted;
     uint64_t publishStart, delayedStart, replacedStart, windowEarly;
-    uint64_t sourceStart, scaleStart, fastStart, windowMaxWrite, windowReturnFrame;
+    uint64_t sourceStart, scaleStart, fastStart, boxStart, windowMaxWrite, windowReturnFrame;
     unsigned encodeStartCount, windowLarge;
     size_t windowLargestIDR;
     uint64_t captureWorkStart, publishWaitStart, windowDefer, windowSendLock;
@@ -43,7 +43,7 @@ static void tv106ResetEncoder(TV106Encoder *state) {
     state->lastKeyNs = 0;
     state->limitAccepted = false;
     state->publishStart = state->delayedStart = state->replacedStart = state->windowEarly = 0;
-    state->sourceStart = state->scaleStart = state->fastStart = 0;
+    state->sourceStart = state->scaleStart = state->fastStart = state->boxStart = 0;
     state->windowMaxWrite = state->windowReturnFrame = 0;
     state->encodeStartCount = state->windowLarge = 0;
     state->windowLargestIDR = 0;
@@ -85,7 +85,7 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, 
         OSStatus result = VTSessionSetProperty(state->encoder, kVTCompressionPropertyKey_DataRateLimits,
                                                (__bridge CFArrayRef)limits);
         state->limitAccepted = result == noErr;
-        TVLog(@"V10.15 RFB50 phase=rateLimit bytes=125000 seconds=0.25 status=%d", (int)result);
+        TVLog(@"V10.16 RFB50 phase=rateLimit bytes=125000 seconds=0.25 status=%d", (int)result);
     }
     if (code == noErr) code = VTCompressionSessionPrepareToEncodeFrames(state->encoder);
     if (code != noErr) {

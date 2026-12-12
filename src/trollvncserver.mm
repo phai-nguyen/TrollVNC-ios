@@ -1458,6 +1458,7 @@ static int gBytesPerPixel = 4; // ARGB/BGRA 32-bit
 #if defined(TV106_RFB_H264)
 #import "TV114Publish.h"
 #import "TV115Window.h"
+#import "TV116Half.h"
 static TV114Publish gPublish;
 static std::atomic<uint64_t> gViewerEpoch{0};
 #endif
@@ -1683,7 +1684,7 @@ NS_INLINE void unlockAllClientsBlocking(void) {
 
 #if defined(TV106_RFB_H264)
 static std::atomic<uint64_t> gCapturedFrames{0};
-static std::atomic<uint64_t> gSourceNs{0}, gScaleNs{0}, gFastFrames{0};
+static std::atomic<uint64_t> gSourceNs{0}, gScaleNs{0}, gFastFrames{0}, gBoxFrames{0};
 // The shared framebuffer must retain its quality for mixed and legacy viewers.
 static std::atomic<int> gAttachedViewers{0}, gH264Viewers{0};
 static std::atomic<uint64_t> gCaptureWorkNs{0}, gPublishWaitNs{0};
@@ -1930,6 +1931,7 @@ static void handleFramebuffer(CMSampleBufferRef sampleBuffer) {
             CFAbsoluteTime __tv_tScale0 = CFAbsoluteTimeGetCurrent();
 #endif
 
+            bool scaled = false;
             vImage_Flags scaleFlags = kvImageHighQualityResampling;
 #if defined(TV106_RFB_H264)
             const int viewers = gAttachedViewers.load();
@@ -1937,24 +1939,31 @@ static void handleFramebuffer(CMSampleBufferRef sampleBuffer) {
                 dstBuf.width < stage.width && dstBuf.height < stage.height) {
                 scaleFlags = kvImageNoFlags; // vImage default Lanczos-3, same output geometry
                 usedFastScale = true;
+                if (tv114SingleViewer() && gBytesPerPixel == 4) {
+                    scaled = tv116HalfBGRA(stage.data, stage.width, stage.height, stage.rowBytes,
+                                           dstBuf.data, dstBuf.width, dstBuf.height, dstBuf.rowBytes);
+                    if (scaled) gBoxFrames.fetch_add(1, std::memory_order_relaxed);
+                }
             }
 #endif
-            if (ensureScaleTemp(stage.width, stage.height, dstBuf.width, dstBuf.height, scaleFlags) != 0) {
-                [[ScreenCapturer sharedCapturer] forceNextFrameUpdate];
-                CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
-                return;
-            }
-
-            vImage_Error err = vImageScale_ARGB8888(&stage, &dstBuf, gScaleTemp, scaleFlags);
-            if (err != kvImageNoError) {
-                [[ScreenCapturer sharedCapturer] forceNextFrameUpdate];
-                static BOOL sLoggedVImageErrOnce = NO;
-                if (!sLoggedVImageErrOnce) {
-                    sLoggedVImageErrOnce = YES;
-                    TVLog(@"vImageScale_ARGB8888 failed: %ld", (long)err);
+            if (!scaled) {
+                if (ensureScaleTemp(stage.width, stage.height, dstBuf.width, dstBuf.height, scaleFlags) != 0) {
+                    [[ScreenCapturer sharedCapturer] forceNextFrameUpdate];
+                    CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+                    return;
                 }
-                CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
-                return;
+
+                vImage_Error err = vImageScale_ARGB8888(&stage, &dstBuf, gScaleTemp, scaleFlags);
+                if (err != kvImageNoError) {
+                    [[ScreenCapturer sharedCapturer] forceNextFrameUpdate];
+                    static BOOL sLoggedVImageErrOnce = NO;
+                    if (!sLoggedVImageErrOnce) {
+                        sLoggedVImageErrOnce = YES;
+                        TVLog(@"vImageScale_ARGB8888 failed: %ld", (long)err);
+                    }
+                    CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+                    return;
+                }
             }
 
 #if DEBUG
@@ -2297,6 +2306,8 @@ typedef struct {
     uint64_t h264TaggedTotal, h264CarriedTotal;
     int h264Selected, h264Refresh;
     bool h264LimitFailed;
+    bool h264VideoClass;
+    int h264OldService;
     uint64_t h264RequestNs, h264LastMeasuredRequestNs;
     uint64_t h264Attempts, h264Sent;
     uint64_t h264LastWriteNs, h264LongestSendGapNs;
@@ -2327,6 +2338,21 @@ extern "C" void tv111SetH264Selected(rfbClientPtr cl, rfbBool selected) {
         if (next != previous) {
             gViewerEpoch.fetch_add(1);
             gH264Viewers.fetch_add(next - previous);
+#if defined(SO_NET_SERVICE_TYPE) && defined(NET_SERVICE_TYPE_VI)
+            // Best effort only. Preserve the prior class when returning to normal RFB.
+            if (next && gH264LowDelay && cl->sock >= 0 && !client->h264VideoClass) {
+                socklen_t len = sizeof(client->h264OldService);
+                const int video = NET_SERVICE_TYPE_VI;
+                client->h264VideoClass =
+                    getsockopt(cl->sock, SOL_SOCKET, SO_NET_SERVICE_TYPE, &client->h264OldService, &len) == 0 &&
+                    len == sizeof(int) &&
+                    setsockopt(cl->sock, SOL_SOCKET, SO_NET_SERVICE_TYPE, &video, sizeof(video)) == 0;
+                TVLog(@"V10.16 RFB50 client=%s phase=transport videoClass=%d", client->clientId8, (int)client->h264VideoClass);
+            } else if (!next && client->h264VideoClass && cl->sock >= 0) {
+                if (setsockopt(cl->sock, SOL_SOCKET, SO_NET_SERVICE_TYPE, &client->h264OldService, sizeof(int)) == 0)
+                    client->h264VideoClass = false;
+            }
+#endif
             if (next) __atomic_store_n(&client->h264Refresh, 1, __ATOMIC_RELEASE);
         }
     }
@@ -2335,6 +2361,8 @@ extern "C" void tv111SetH264Selected(rfbClientPtr cl, rfbBool selected) {
 extern "C" int tv111H264Defer(rfbClientPtr cl) {
     TVClientState *client = tvGetClientState(cl);
     if (!client || !__atomic_load_n(&client->h264Selected, __ATOMIC_RELAXED)) return -1;
+    // A single full-screen H.264 update never benefits from batching rectangles.
+    if (tv114SingleViewer()) return 0;
     return gH264LowDelay ? MIN(1, cl->screen->deferUpdateTime) : cl->screen->deferUpdateTime;
 }
 
@@ -2381,14 +2409,14 @@ extern "C" int tv106WriteH264(rfbClientPtr cl, int width, int height) {
             // No bytes written yet. Retry this frame once as a fresh IDR, then
             // keep the original encoder policy for this client across resizes.
             client->h264LimitFailed = true;
-            TVLog(@"V10.15 RFB50 client=%s phase=rateLimit retry=unrestricted", client->clientId8);
+            TVLog(@"V10.16 RFB50 client=%s phase=rateLimit retry=unrestricted", client->clientId8);
             tv106ResetEncoder(&client->h264);
             timing = {};
             payload = tv106Encode(&client->h264, cl->screen->frameBuffer,
                 cl->screen->paddedWidthInBytes, width, height, fps, false, true, &reset, &timing);
         }
         if (!payload) {
-            TVLog(@"V10.15 RFB50 client=%s fallback=raw reason=encode", client->clientId8);
+            TVLog(@"V10.16 RFB50 client=%s fallback=raw reason=encode", client->clientId8);
             tv106ResetEncoder(&client->h264);
             return 0;
         }
@@ -2416,7 +2444,7 @@ extern "C" int tv106WriteH264(rfbClientPtr cl, int width, int height) {
         if (rfbWriteExact(cl, (const char *)update.bytes, (int)update.length) <= 0) {
             const int error = errno;
             double elapsedMs = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - beforeWrite) / 1000000.0;
-            TVLog(@"V10.15 RFB50 client=%s phase=write frame=%llu payload=%zu updateBytes=%zu writeMs=%.2f errno=%d",
+            TVLog(@"V10.16 RFB50 client=%s phase=write frame=%llu payload=%zu updateBytes=%zu writeMs=%.2f errno=%d",
                 client->clientId8, (unsigned long long)frame, payload.length, update.length, elapsedMs, error);
             return -1;
         }
@@ -2437,13 +2465,13 @@ extern "C" int tv106WriteH264(rfbClientPtr cl, int width, int height) {
                 ? (requestNs - previousWriteNs) / 1000000.0 : 0;
             if (client->h264TaggedTotal == 1 || frame % 120 == 0 || returnMs >= 80 ||
                 serviceUs >= 80000 || now - beforeWrite >= 33000000ULL) {
-                TVLog(@"V10.15 RFB50 client=%s phase=window frame=%llu request=%u queuedNext=%d returnMs=%.2f requestToEncodeMs=%.2f serviceUs=%u writeMs=%.2f",
+                TVLog(@"V10.16 RFB50 client=%s phase=window frame=%llu request=%u queuedNext=%d returnMs=%.2f requestToEncodeMs=%.2f serviceUs=%u writeMs=%.2f",
                     client->clientId8, (unsigned long long)frame, window.active.id, (int)window.carried,
                     returnMs, (encodeStart - requestNs) / 1000000.0, serviceUs, (now - beforeWrite) / 1000000.0);
             }
         }
         if (frame == 1 || frame % 120 == 0 || timing.idr || payload.length >= 65536) {
-            TVLog(@"V10.15 RFB50 client=%s phase=sent frame=%llu payload=%zu reset=%d idr=%d encodeMs=%.2f writeMs=%.2f",
+            TVLog(@"V10.16 RFB50 client=%s phase=sent frame=%llu payload=%zu reset=%d idr=%d encodeMs=%.2f writeMs=%.2f",
                 client->clientId8, (unsigned long long)frame, payload.length, (int)reset, (int)timing.idr,
                 timing.totalNs / 1000000.0, (now - beforeWrite) / 1000000.0);
         }
@@ -2453,6 +2481,7 @@ extern "C" int tv106WriteH264(rfbClientPtr cl, int width, int height) {
         const uint64_t source = gSourceNs.load(std::memory_order_relaxed);
         const uint64_t scale = gScaleNs.load(std::memory_order_relaxed);
         const uint64_t fast = gFastFrames.load(std::memory_order_relaxed);
+        const uint64_t box = gBoxFrames.load(std::memory_order_relaxed);
         const uint64_t published = gPublished.load(std::memory_order_relaxed);
         const uint64_t delayed = gDelayed.load(std::memory_order_relaxed);
         const uint64_t replaced = gReplaced.load(std::memory_order_relaxed);
@@ -2464,16 +2493,17 @@ extern "C" int tv106WriteH264(rfbClientPtr cl, int width, int height) {
             stats.sourceStart = source;
             stats.scaleStart = scale;
             stats.fastStart = fast;
+            stats.boxStart = box;
             stats.encodeStartCount = stats.frames;
             stats.windowStart = now;
             stats.captureStart = captured;
             stats.captureWorkStart = captureWork;
             stats.publishWaitStart = publishWait;
             client->h264LongestSendGapNs = 0;
-            TVLog(@"V10.15 RFB50 client=%s phase=context size=%dx%d frames=%u videoFPS=%d lowDelay=%d viewOnly=%d fastScaleEnabled=%d limitRequested=%d limitAccepted=%d keySeconds=%d latestOnly=%d",
+            TVLog(@"V10.16 RFB50 client=%s phase=context size=%dx%d frames=%u videoFPS=%d lowDelay=%d viewOnly=%d fastScaleEnabled=%d limitRequested=%d limitAccepted=%d keySeconds=%d latestOnly=%d sourceSize=%dx%d",
                 client->clientId8, width, height, stats.frames, fps, gH264LowDelay, cl->viewOnly || gViewOnly,
                 gH264FastScale && fps == 60, (int)limit, (int)stats.limitAccepted,
-                tv114KeySeconds(fps, gH264LowDelay), (int)tv114SingleViewer());
+                tv114KeySeconds(fps, gH264LowDelay), (int)tv114SingleViewer(), gSrcWidth, gSrcHeight);
         } else {
             stats.windowFrames++;
             stats.windowBytes += update.length;
@@ -2501,7 +2531,7 @@ extern "C" int tv106WriteH264(rfbClientPtr cl, int width, int height) {
             stats.windowSendLock += stats.sendLockNs;
             double seconds = (now - stats.windowStart) / 1000000000.0;
             if (seconds >= 2.0) {
-                TVLog(@"V10.15 RFB50 client=%s phase=stats frame=%llu captureFPS=%.1f sendFPS=%.1f encodeMs=%.2f writeMs=%.2f Mbps=%.2f longestSendGapMs=%.0f captureWorkMs=%.2f publishWaitMs=%.2f deferMs=%.2f sendLockMs=%.2f",
+                TVLog(@"V10.16 RFB50 client=%s phase=stats frame=%llu captureFPS=%.1f sendFPS=%.1f encodeMs=%.2f writeMs=%.2f Mbps=%.2f longestSendGapMs=%.0f captureWorkMs=%.2f publishWaitMs=%.2f deferMs=%.2f sendLockMs=%.2f",
                     client->clientId8, (unsigned long long)frame, (captured - stats.captureStart) / seconds, stats.windowFrames / seconds,
                     stats.windowEncode / (stats.windowFrames * 1000000.0), stats.windowWrite / (stats.windowFrames * 1000000.0),
                     stats.windowBytes * 8.0 / (seconds * 1000000.0), client->h264LongestSendGapNs / 1000000.0,
@@ -2510,22 +2540,32 @@ extern "C" int tv106WriteH264(rfbClientPtr cl, int width, int height) {
                     stats.windowDefer / (stats.windowFrames * 1000000.0),
                     stats.windowSendLock / (stats.windowFrames * 1000000.0));
                 const double frameMs = stats.windowFrames * 1000000.0;
-                TVLog(@"V10.15 RFB50 client=%s phase=timing frame=%llu copyMs=%.2f vtMs=%.2f annexBMs=%.2f assembleMs=%.2f requestSamples=%u maxRequestToEncodeMs=%.2f maxSendToNextRequestMs=%.2f maxAU=%zu idrCount=%u",
+                TVLog(@"V10.16 RFB50 client=%s phase=timing frame=%llu copyMs=%.2f vtMs=%.2f annexBMs=%.2f assembleMs=%.2f requestSamples=%u maxRequestToEncodeMs=%.2f maxSendToNextRequestMs=%.2f maxAU=%zu idrCount=%u",
                     client->clientId8, (unsigned long long)frame, stats.windowCopy / frameMs,
                     stats.windowVT / frameMs, stats.windowPack / frameMs, stats.windowAssemble / frameMs,
                     stats.windowRequests, stats.windowRequestMax / 1000000.0,
                     stats.windowReturnMax / 1000000.0, stats.windowLargestAU, stats.windowIDRs);
                 const double samplesMs = fmax(1.0, captured - stats.captureStart) * 1000000.0;
-                TVLog(@"V10.15 RFB50 client=%s phase=work frame=%llu sourceMs=%.2f scaleOrCopyMs=%.2f fastScaleFrames=%llu encodeFPS=%.1f maxWriteMs=%.2f largeAU=%u maxIDR=%zu maxReturnFrame=%llu",
+                TVLog(@"V10.16 RFB50 client=%s phase=work frame=%llu sourceMs=%.2f scaleOrCopyMs=%.2f fastScaleFrames=%llu boxFrames=%llu encodeFPS=%.1f maxWriteMs=%.2f largeAU=%u maxIDR=%zu maxReturnFrame=%llu",
                     client->clientId8, (unsigned long long)frame, (source - stats.sourceStart) / samplesMs,
                     (scale - stats.scaleStart) / samplesMs, (unsigned long long)(fast - stats.fastStart),
+                    (unsigned long long)(box - stats.boxStart),
                     (stats.frames - stats.encodeStartCount) / seconds, stats.windowMaxWrite / 1000000.0,
                     stats.windowLarge, stats.windowLargestIDR, (unsigned long long)stats.windowReturnFrame);
-                TVLog(@"V10.15 RFB50 client=%s phase=publish frame=%llu publishFPS=%.1f delayed=%llu coalesced=%llu requestsDuringWrite=%llu windowTotal=%llu queuedNextTotal=%llu",
+                TVLog(@"V10.16 RFB50 client=%s phase=publish frame=%llu publishFPS=%.1f delayed=%llu coalesced=%llu requestsDuringWrite=%llu windowTotal=%llu queuedNextTotal=%llu",
                     client->clientId8, (unsigned long long)frame, (published - stats.publishStart) / seconds,
                     (unsigned long long)(delayed - stats.delayedStart), (unsigned long long)(replaced - stats.replacedStart),
                     (unsigned long long)stats.windowEarly, (unsigned long long)client->h264TaggedTotal,
                     (unsigned long long)client->h264CarriedTotal);
+#if defined(__APPLE__) && defined(TCP_CONNECTION_INFO)
+                struct tcp_connection_info tcp = {};
+                socklen_t tcpSize = sizeof(tcp);
+                if (getsockopt(cl->sock, IPPROTO_TCP, TCP_CONNECTION_INFO, &tcp, &tcpSize) == 0) {
+                    TVLog(@"V10.16 RFB50 client=%s phase=tcp frame=%llu rttMs=%u smoothedMs=%u retransmitBytesTotal=%llu",
+                        client->clientId8, (unsigned long long)frame, (unsigned)tcp.tcpi_rttcur, (unsigned)tcp.tcpi_srtt,
+                        (unsigned long long)tcp.tcpi_txretransmitbytes);
+                }
+#endif
                 stats.publishStart = published;
                 stats.delayedStart = delayed;
                 stats.replacedStart = replaced;
@@ -2533,6 +2573,7 @@ extern "C" int tv106WriteH264(rfbClientPtr cl, int width, int height) {
                 stats.sourceStart = source;
                 stats.scaleStart = scale;
                 stats.fastStart = fast;
+                stats.boxStart = box;
                 stats.encodeStartCount = stats.frames;
                 stats.windowReturnFrame = stats.windowMaxWrite = 0;
                 stats.windowLarge = 0;
@@ -3541,7 +3582,7 @@ static void clientGoneHook(rfbClientPtr cl) {
 #if defined(TV106_RFB_H264)
         tv111SetH264Selected(cl, FALSE);
         if (st->h264Attempts)
-            TVLog(@"V10.15 RFB50 client=%s phase=closed attempted=%llu sent=%llu lastPayload=%zu",
+            TVLog(@"V10.16 RFB50 client=%s phase=closed attempted=%llu sent=%llu lastPayload=%zu",
                 st->clientId8, (unsigned long long)st->h264Attempts, (unsigned long long)st->h264Sent,
                 st->h264LastPayloadBytes);
         tv106ResetEncoder(&st->h264);
