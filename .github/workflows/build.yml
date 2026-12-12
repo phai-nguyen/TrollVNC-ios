@@ -83,6 +83,8 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror tests/test-h264-publish.cpp -o "$RUNNER_TEMP/test-h264-publish"
           "$RUNNER_TEMP/test-h264-publish"
+          clang -std=c11 -Wall -Wextra -Werror tests/test-h264-window.c -o "$RUNNER_TEMP/test-h264-window"
+          "$RUNNER_TEMP/test-h264-window"
       - name: Apply H.264 sender patch
         run: git -C VNCServerSource apply "$GITHUB_WORKSPACE/scripts/libvncserver-openh264.patch"
       - name: Test RFB H.264 resize and fallback

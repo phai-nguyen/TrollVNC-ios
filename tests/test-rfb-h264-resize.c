@@ -8,7 +8,17 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#include "../src/TV115Window.h"
+#include <stdio.h>
+
 static int resets, frames;
+static TV115Window window;
+static bool canPipeline = true;
+static uint64_t tick = 0;
+static uint64_t tv115Now(void) { return tick += 1000; }
+static bool tv115Allowed(void) { return canPipeline; }
+static TV115Window *tv115ForClient(rfbClientPtr cl) { (void)cl; return &window; }
+#include "../src/TV115Hooks.inc"
 
 void tv111SetH264Selected(rfbClientPtr client, rfbBool selected) {
     (void)client;
@@ -34,6 +44,12 @@ void tv106ResetH264(rfbClientPtr client) {
 
 int tv106WriteH264(rfbClientPtr client, int width, int height) {
     assert(width == client->screen->width && height == client->screen->height);
+    if (window.tagged) {
+        uint8_t prefix[16];
+        uint32_t us;
+        assert(tv115Prefix(&window, client->updateBuf, client->ublen, tv115Now(), prefix, &us));
+        assert(us > 0 && prefix[3] == 2 && prefix[7] == (uint8_t)window.active.id);
+    }
     frames++;
     client->ublen = 0;
     return 1;
@@ -47,6 +63,58 @@ static void request(rfbClientPtr client, int width, int height) {
 
 static void readBytes(int fd, void *buffer, size_t size) {
     assert(recv(fd, buffer, size, MSG_WAITALL) == (ssize_t)size);
+}
+
+static void input(rfbClientPtr client, int fd, const uint8_t *data, size_t length) {
+    assert(write(fd, data, length) == (ssize_t)length);
+    rfbProcessClientMessage(client);
+    assert(client->sock != RFB_INVALID_SOCKET);
+}
+
+static void pipeline(rfbClientPtr c, int fd) {
+    const uint8_t offer[] = {2,0,0,2, 0,0,0,50, 0xd4,0x56,0x57,0x32};
+    const uint8_t old[] = {2,0,0,1, 0,0,0,50};
+    const uint8_t next[] = {3,1,0,0,0,0,0,48,0,80};
+    c->state = RFB_NORMAL;
+    input(c, fd, offer, sizeof(offer));
+    assert(c->preferredEncoding == 50 && window.offered);
+    c->enableCursorShapeUpdates = TRUE;
+    input(c, fd, next, sizeof(next));
+    input(c, fd, next, sizeof(next));
+    assert(window.count == 2);
+    rfbMarkRectAsModified(c->screen, 0, 0, 48, 80);
+    assert(rfbSendFramebufferUpdate(c, c->modifiedRegion));
+    assert(window.active.id == 1 && window.carried && !sraRgnEmpty(c->requestedRegion));
+    assert(sraRgnEmpty(c->modifiedRegion));
+    // A second request on a static screen is not permission to duplicate the image.
+    const int before = frames;
+    assert(rfbSendFramebufferUpdate(c, c->modifiedRegion) && frames == before);
+    assert(window.count == 1);
+    rfbMarkRectAsModified(c->screen, 4, 5, 8, 9);
+    assert(rfbSendFramebufferUpdate(c, c->modifiedRegion));
+    assert(window.active.id == 2 && !window.carried && sraRgnEmpty(c->requestedRegion));
+    assert(frames == before + 1);
+    // A second viewer removes permission to carry another request.
+    input(c, fd, next, sizeof(next));
+    input(c, fd, next, sizeof(next));
+    canPipeline = false;
+    rfbMarkRectAsModified(c->screen, 1, 2, 5, 6);
+    assert(rfbSendFramebufferUpdate(c, c->modifiedRegion));
+    assert(!window.tagged && !window.count && sraRgnEmpty(c->requestedRegion));
+    canPipeline = true;
+    input(c, fd, next, sizeof(next));
+    input(c, fd, next, sizeof(next));
+    input(c, fd, old, sizeof(old));
+    assert(!window.offered && !window.count && c->preferredEncoding == 50);
+    c->enableCursorShapeUpdates = TRUE;
+    rfbMarkRectAsModified(c->screen, 1, 2, 5, 6);
+    assert(rfbSendFramebufferUpdate(c, c->modifiedRegion));
+    assert(!window.tagged && sraRgnEmpty(c->requestedRegion));
+    input(c, fd, offer, sizeof(offer));
+    input(c, fd, next, sizeof(next));
+    input(c, fd, next, sizeof(next));
+    assert(window.count == 2);
+    puts("TVW2 socket pair PASS: offer, two full requests, idle, viewer change, opt-out");
 }
 
 int main(void) {
@@ -63,6 +131,8 @@ int main(void) {
     assert(client);
     char protocol[sz_rfbProtocolVersionMsg];
     readBytes(sockets[1], protocol, sizeof(protocol));
+    pipeline(client, sockets[1]);
+    frames = resets = 0;
     client->preferredEncoding = 50;
     client->useNewFBSize = TRUE;
     client->useExtDesktopSize = TRUE;
@@ -72,6 +142,7 @@ int main(void) {
     rfbNewFramebuffer(screen, landscape, 80, 48, 8, 3, 4);
     assert(rfbSendFramebufferUpdate(client, client->modifiedRegion));
     assert(resets == 1 && frames == 0 && sraRgnEmpty(client->requestedRegion));
+    assert(!window.tagged && !window.count);
     char resize[sz_rfbFramebufferUpdateMsg + sz_rfbFramebufferUpdateRectHeader +
         sz_rfbExtDesktopSizeMsg + sz_rfbExtDesktopScreen];
     readBytes(sockets[1], resize, sizeof(resize));
