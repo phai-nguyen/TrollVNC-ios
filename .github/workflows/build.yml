@@ -69,7 +69,34 @@ env:
   HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
 
 jobs:
+  test-rfb-resize:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: LibVNC/libvncserver
+          ref: 722c7f8f448b606130b47b6b93ae52909e2d85df
+          path: VNCServerSource
+          persist-credentials: false
+      - name: Apply H.264 sender patch
+        run: git -C VNCServerSource apply "$GITHUB_WORKSPACE/scripts/libvncserver-openh264.patch"
+      - name: Test RFB H.264 resize and fallback
+        run: |
+          cmake -S VNCServerSource -B "$RUNNER_TEMP/vnc-host" \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.10 -DBUILD_SHARED_LIBS=OFF \
+            -DWITH_TESTS=OFF -DWITH_EXAMPLES=OFF -DWITH_JPEG=OFF -DWITH_PNG=OFF \
+            -DWITH_ZLIB=OFF -DWITH_LZO=OFF -DWITH_OPENSSL=OFF -DWITH_GNUTLS=OFF \
+            -DWITH_WEBSOCKETS=OFF -DWITH_SASL=OFF -DWITH_GCRYPT=OFF \
+            -DWITH_SDL=OFF -DWITH_GTK=OFF -DWITH_SYSTEMD=OFF
+          cmake --build "$RUNNER_TEMP/vnc-host" --target vncserver --parallel 4
+          clang -Wall -Wextra -Werror -pthread -I VNCServerSource/include \
+            -I "$RUNNER_TEMP/vnc-host/include" tests/test-rfb-h264-resize.c \
+            "$RUNNER_TEMP/vnc-host/libvncserver.a" -o "$RUNNER_TEMP/test-rfb-h264-resize"
+          "$RUNNER_TEMP/test-rfb-h264-resize"
+
   build:
+    needs: test-rfb-resize
     runs-on: macos-15-intel
     timeout-minutes: 90
     defaults:
@@ -273,21 +300,6 @@ jobs:
         run: |
           bash scripts/build-vnc-openh264.sh
           echo "TV106_VNCSERVER_ARCHIVE=$GITHUB_WORKSPACE/build-vnc-openh264/libvncserver.a" >> "$GITHUB_ENV"
-
-      - name: Test RFB H.264 resize and fallback
-        if: matrix.scheme == 'bootstrap'
-        run: |
-          cmake -S VNCServerSource -B "$RUNNER_TEMP/vnc-host" \
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.10 -DBUILD_SHARED_LIBS=OFF \
-            -DWITH_TESTS=OFF -DWITH_EXAMPLES=OFF -DWITH_JPEG=OFF -DWITH_PNG=OFF \
-            -DWITH_ZLIB=OFF -DWITH_LZO=OFF -DWITH_OPENSSL=OFF -DWITH_GNUTLS=OFF \
-            -DWITH_WEBSOCKETS=OFF -DWITH_SASL=OFF -DWITH_GCRYPT=OFF \
-            -DWITH_SDL=OFF -DWITH_GTK=OFF -DWITH_SYSTEMD=OFF
-          cmake --build "$RUNNER_TEMP/vnc-host" --target vncserver --parallel 4
-          clang -Wall -Wextra -Werror -pthread -I VNCServerSource/include \
-            -I "$RUNNER_TEMP/vnc-host/include" tests/test-rfb-h264-resize.c \
-            "$RUNNER_TEMP/vnc-host/libvncserver.a" -o "$RUNNER_TEMP/test-rfb-h264-resize"
-          "$RUNNER_TEMP/test-rfb-h264-resize"
 
       - name: Build package (${{ matrix.scheme }})
         timeout-minutes: 45
