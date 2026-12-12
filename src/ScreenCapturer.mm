@@ -393,7 +393,13 @@ static CFIndex sDirtyFrameCount = 0;
         return;
 
     // Update the screen contents into our IOSurface
+#if defined(TV106_RFB_H264)
+    const uint64_t sourceStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#endif
     BOOL displayChanged = [self updateDisplay:link];
+#if defined(TV106_RFB_H264)
+    _lastSourceNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - sourceStart;
+#endif
     if (!displayChanged) {
         return; // No change, nothing to do
     }

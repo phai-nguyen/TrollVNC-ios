@@ -11,6 +11,10 @@ typedef struct {
     int width, height;
     unsigned frames;
     uint64_t lastKeyNs;
+    bool limitAccepted;
+    uint64_t sourceStart, scaleStart, fastStart, windowMaxWrite, windowReturnFrame;
+    unsigned encodeStartCount, windowLarge;
+    size_t windowLargestIDR;
     uint64_t captureWorkStart, publishWaitStart, windowDefer, windowSendLock;
     uint64_t deferNs, sendLockNs;
     uint64_t windowCopy, windowVT, windowPack, windowAssemble;
@@ -36,6 +40,11 @@ static void tv106ResetEncoder(TV106Encoder *state) {
     state->width = state->height = 0;
     state->frames = 0;
     state->lastKeyNs = 0;
+    state->limitAccepted = false;
+    state->sourceStart = state->scaleStart = state->fastStart = 0;
+    state->windowMaxWrite = state->windowReturnFrame = 0;
+    state->encodeStartCount = state->windowLarge = 0;
+    state->windowLargestIDR = 0;
     state->captureWorkStart = state->publishWaitStart = 0;
     state->windowDefer = state->windowSendLock = 0;
     state->windowStart = state->windowFrames = state->windowBytes = 0;
@@ -45,7 +54,7 @@ static void tv106ResetEncoder(TV106Encoder *state) {
     state->windowLargestAU = state->windowRequests = state->windowIDRs = 0;
 }
 
-static bool tv106Configure(TV106Encoder *state, int width, int height, int fps) {
+static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, bool limitBursts) {
     tv106ResetEncoder(state);
     // Pad up to the next even pixel for the encoder. RFB keeps the original dimensions.
     int evenWidth = (width + 1) & ~1;
@@ -66,9 +75,19 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps) 
         (__bridge NSString *)kVTCompressionPropertyKey_AverageBitRate: @3000000
     };
     if (code == noErr) code = VTSessionSetProperties(state->encoder, (__bridge CFDictionaryRef)settings);
+    // Optional, in bytes per decode-time interval. The average stays at 3 Mbit/s.
+    // A rejected hint must never disable the baseline encoder.
+    if (code == noErr && limitBursts) {
+        NSArray *limits = @[@125000, @0.25];
+        OSStatus result = VTSessionSetProperty(state->encoder, kVTCompressionPropertyKey_DataRateLimits,
+                                               (__bridge CFArrayRef)limits);
+        state->limitAccepted = result == noErr;
+        TVLog(@"V10.13 RFB50 phase=rateLimit bytes=125000 seconds=0.25 status=%d", (int)result);
+    }
     if (code == noErr) code = VTCompressionSessionPrepareToEncodeFrames(state->encoder);
     if (code != noErr) {
-        tv106ResetEncoder(state);
+        // The caller can retry with a fresh unrestricted session if preparation failed.
+        if (!state->limitAccepted) tv106ResetEncoder(state);
         return false;
     }
     state->width = width;
@@ -94,12 +113,12 @@ static bool tv106CopyPixels(TV106Encoder *state, const char *bgra, int stride) {
 }
 
 static NSData *tv106Encode(TV106Encoder *state, const char *bgra, int stride, int width, int height,
-                           int fps, BOOL *reset, TV106EncodeTiming *timing) {
+                           int fps, bool limitBursts, BOOL *reset, TV106EncodeTiming *timing) {
     if (width <= 0 || height <= 0 || width > 4096 || height > 4096 ||
         (size_t)width * height > 3000000) return nil;
     uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if ((!state->encoder || state->width != width || state->height != height) &&
-        !tv106Configure(state, width, height, fps)) return nil;
+        !tv106Configure(state, width, height, fps, limitBursts)) return nil;
     const uint64_t copyStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (!tv106CopyPixels(state, bgra, stride)) return nil;
     timing->copyNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - copyStart;

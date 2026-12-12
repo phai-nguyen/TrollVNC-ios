@@ -107,3 +107,7 @@
 "To unblock previously blocked clients, restart the VNC service. The temporary block list is cleared on service restart." = "Khởi động lại dịch vụ VNC để bỏ chặn máy khách. Danh sách chặn tạm thời sẽ được xóa.";
 
 "Reduce H.264 send delay" = "Giảm thời gian chờ gửi H.264";
+"H.264 · 60 FPS" = "H.264 · 60 FPS";
+"Only applies at a preferred rate of 60 FPS or more. Faster downscaling uses a lighter filter when all viewers use H.264. Limiting peaks may soften text during motion. Turn both off to compare with V10.12." = "Chỉ áp dụng khi tốc độ ưu tiên từ 60 FPS. Thu nhỏ nhanh hoạt động khi mọi máy xem đều dùng H.264. Giới hạn đỉnh dữ liệu có thể làm chữ mờ hơn khi cuộn. Tắt cả hai để so với V10.12.";
+"Faster downscaling" = "Thu nhỏ nhanh";
+"Limit bitrate peaks" = "Giới hạn đỉnh dữ liệu";

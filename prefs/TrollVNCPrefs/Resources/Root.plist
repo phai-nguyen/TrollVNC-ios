@@ -324,6 +324,39 @@
 			<false/>
 		</dict>
 
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>H.264 · 60 FPS</string>
+			<key>footerText</key>
+			<string>Only applies at a preferred rate of 60 FPS or more. Faster downscaling uses a lighter filter when all viewers use H.264. Limiting peaks may soften text during motion. Turn both off to compare with V10.12.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>defaults</key>
+			<string>com.82flex.trollvnc</string>
+			<key>key</key>
+			<string>H264FastScale</string>
+			<key>label</key>
+			<string>Faster downscaling</string>
+			<key>default</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>defaults</key>
+			<string>com.82flex.trollvnc</string>
+			<key>key</key>
+			<string>H264LimitBursts</string>
+			<key>label</key>
+			<string>Limit bitrate peaks</string>
+			<key>default</key>
+			<true/>
+		</dict>
+
 		<!-- Sync Orientation -->
 		<dict>
 			<key>cell</key>

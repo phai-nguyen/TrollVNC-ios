@@ -47,6 +47,11 @@ NS_ASSUME_NONNULL_BEGIN
  */
 @interface ScreenCapturer : NSObject
 
+#if defined(TV106_RFB_H264)
+// Main thread only. Render and surface transfer time for the current callback.
+@property(nonatomic, readonly) uint64_t lastSourceNs;
+#endif
+
 /** Returns the shared singleton instance. */
 + (instancetype)sharedCapturer;
 

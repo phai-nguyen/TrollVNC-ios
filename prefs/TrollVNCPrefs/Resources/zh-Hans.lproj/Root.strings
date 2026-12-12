@@ -222,3 +222,7 @@
 "Wheel Step (px)" = "滚轮步进（像素）";
 
 "Wheel Tuning" = "滚轮调校";
+"H.264 · 60 FPS" = "H.264 · 60 FPS";
+"Only applies at a preferred rate of 60 FPS or more. Faster downscaling uses a lighter filter when all viewers use H.264. Limiting peaks may soften text during motion. Turn both off to compare with V10.12." = "仅在首选帧率至少为 60 FPS 时生效。所有客户端均使用 H.264 时才会快速缩小。限制峰值可能降低滚动文字的清晰度。关闭两项可与 V10.12 比较。";
+"Faster downscaling" = "快速缩小";
+"Limit bitrate peaks" = "限制峰值码率";
