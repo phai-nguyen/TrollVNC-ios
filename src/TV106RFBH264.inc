@@ -12,6 +12,7 @@ typedef struct {
     unsigned frames;
     uint64_t lastKeyNs;
     bool limitAccepted;
+    uint64_t publishStart, delayedStart, replacedStart, windowEarly;
     uint64_t sourceStart, scaleStart, fastStart, windowMaxWrite, windowReturnFrame;
     unsigned encodeStartCount, windowLarge;
     size_t windowLargestIDR;
@@ -41,6 +42,7 @@ static void tv106ResetEncoder(TV106Encoder *state) {
     state->frames = 0;
     state->lastKeyNs = 0;
     state->limitAccepted = false;
+    state->publishStart = state->delayedStart = state->replacedStart = state->windowEarly = 0;
     state->sourceStart = state->scaleStart = state->fastStart = 0;
     state->windowMaxWrite = state->windowReturnFrame = 0;
     state->encodeStartCount = state->windowLarge = 0;
@@ -65,13 +67,14 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, 
                             &state->pixel) != kCVReturnSuccess) return false;
     OSStatus code = VTCompressionSessionCreate(kCFAllocatorDefault, evenWidth, evenHeight,
         kCMVideoCodecType_H264, NULL, NULL, NULL, NULL, NULL, &state->encoder);
+    const int keySeconds = tv114KeySeconds(fps, gH264LowDelay);
     NSDictionary *settings = @{
         (__bridge NSString *)kVTCompressionPropertyKey_RealTime: @YES,
         (__bridge NSString *)kVTCompressionPropertyKey_AllowFrameReordering: @NO,
         (__bridge NSString *)kVTCompressionPropertyKey_ProfileLevel: (__bridge NSString *)kVTProfileLevel_H264_Baseline_AutoLevel,
         (__bridge NSString *)kVTCompressionPropertyKey_ExpectedFrameRate: @(fps),
-        (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameInterval: @(fps * 2),
-        (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: @2,
+        (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameInterval: @(fps * keySeconds),
+        (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: @(keySeconds),
         (__bridge NSString *)kVTCompressionPropertyKey_AverageBitRate: @3000000
     };
     if (code == noErr) code = VTSessionSetProperties(state->encoder, (__bridge CFDictionaryRef)settings);
@@ -82,7 +85,7 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, 
         OSStatus result = VTSessionSetProperty(state->encoder, kVTCompressionPropertyKey_DataRateLimits,
                                                (__bridge CFArrayRef)limits);
         state->limitAccepted = result == noErr;
-        TVLog(@"V10.13 RFB50 phase=rateLimit bytes=125000 seconds=0.25 status=%d", (int)result);
+        TVLog(@"V10.14 RFB50 phase=rateLimit bytes=125000 seconds=0.25 status=%d", (int)result);
     }
     if (code == noErr) code = VTCompressionSessionPrepareToEncodeFrames(state->encoder);
     if (code != noErr) {
@@ -113,7 +116,7 @@ static bool tv106CopyPixels(TV106Encoder *state, const char *bgra, int stride) {
 }
 
 static NSData *tv106Encode(TV106Encoder *state, const char *bgra, int stride, int width, int height,
-                           int fps, bool limitBursts, BOOL *reset, TV106EncodeTiming *timing) {
+                           int fps, bool limitBursts, bool refresh, BOOL *reset, TV106EncodeTiming *timing) {
     if (width <= 0 || height <= 0 || width > 4096 || height > 4096 ||
         (size_t)width * height > 3000000) return nil;
     uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -123,7 +126,7 @@ static NSData *tv106Encode(TV106Encoder *state, const char *bgra, int stride, in
     if (!tv106CopyPixels(state, bgra, stride)) return nil;
     timing->copyNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - copyStart;
 
-    BOOL key = !state->lastKeyNs || start - state->lastKeyNs >= 2000000000ULL;
+    BOOL key = tv114NeedKey(start, state->lastKeyNs, tv114KeySeconds(fps, gH264LowDelay), refresh);
     __block NSData *bytes = nil;
     __block BOOL idr = NO;
     __block uint64_t packNs = 0;
@@ -138,6 +141,8 @@ static NSData *tv106Encode(TV106Encoder *state, const char *bgra, int stride, in
                 const uint64_t packStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
                 BOOL frameIsIDR = NO;
                 bytes = tv104AnnexB(sample, key, &frameIsIDR);
+                // An unsolicited IDR must also be independently decodable.
+                if (bytes && frameIsIDR && !key) bytes = tv104AnnexB(sample, YES, &frameIsIDR);
                 idr = frameIsIDR;
                 packNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - packStart;
             }
@@ -150,7 +155,7 @@ static NSData *tv106Encode(TV106Encoder *state, const char *bgra, int stride, in
     timing->packNs = packNs;
     timing->idr = idr;
     if (code != noErr || !bytes.length) return nil;
-    if (key) state->lastKeyNs = start;
+    if (idr) state->lastKeyNs = start;
     state->frames++;
     return bytes;
 }

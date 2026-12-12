@@ -79,6 +79,10 @@ jobs:
           ref: 722c7f8f448b606130b47b6b93ae52909e2d85df
           path: VNCServerSource
           persist-credentials: false
+      - name: Test bounded H.264 publishing and keyframe recovery
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror tests/test-h264-publish.cpp -o "$RUNNER_TEMP/test-h264-publish"
+          "$RUNNER_TEMP/test-h264-publish"
       - name: Apply H.264 sender patch
         run: git -C VNCServerSource apply "$GITHUB_WORKSPACE/scripts/libvncserver-openh264.patch"
       - name: Test RFB H.264 resize and fallback
