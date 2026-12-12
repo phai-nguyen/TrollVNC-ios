@@ -13,8 +13,15 @@ static NSData *tv104AnnexB(CMSampleBufferRef sample, BOOL requireIDR, BOOL *isID
     size_t length = block ? CMBlockBufferGetDataLength(block) : 0;
     if (!length || length > TV101_MAX_AU) return nil;
 
-    NSMutableData *raw = [NSMutableData dataWithLength:length];
-    if (CMBlockBufferCopyDataBytes(block, 0, length, raw.mutableBytes) != noErr) return nil;
+    size_t span = 0;
+    char *source = NULL;
+    __attribute__((objc_precise_lifetime)) NSMutableData *raw = nil;
+    if (CMBlockBufferGetDataPointer(block, 0, &span, NULL, &source) != noErr ||
+        !source || span < length) {
+        raw = [NSMutableData dataWithLength:length];
+        if (!raw || CMBlockBufferCopyDataBytes(block, 0, length, raw.mutableBytes) != noErr) return nil;
+        source = (char *)raw.mutableBytes;
+    }
     NSMutableData *annexB = [NSMutableData dataWithCapacity:length];
     const uint8_t start[] = {0,0,0,1};
     BOOL sps = NO, pps = NO, slice = NO;
@@ -34,7 +41,7 @@ static NSData *tv104AnnexB(CMSampleBufferRef sample, BOOL requireIDR, BOOL *isID
             [annexB appendBytes:bytes length:n];
         }
     }
-    const uint8_t *bytes = (const uint8_t *)raw.bytes;
+    const uint8_t *bytes = (const uint8_t *)source;
     size_t position = 0;
     while (position < length) {
         if ((size_t)prefixBytes > length - position) return nil;

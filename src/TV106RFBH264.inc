@@ -13,8 +13,17 @@ typedef struct {
     uint64_t lastKeyNs;
     uint64_t captureWorkStart, publishWaitStart, windowDefer, windowSendLock;
     uint64_t deferNs, sendLockNs;
+    uint64_t windowCopy, windowVT, windowPack, windowAssemble;
+    uint64_t windowRequestMax, windowReturnMax;
+    size_t windowLargestAU;
+    unsigned windowRequests, windowIDRs;
     uint64_t windowStart, captureStart, windowFrames, windowBytes, windowEncode, windowWrite;
 } TV106Encoder;
+
+typedef struct {
+    uint64_t totalNs, copyNs, vtNs, packNs;
+    BOOL idr;
+} TV106EncodeTiming;
 
 static void tv106ResetEncoder(TV106Encoder *state) {
     if (state->encoder) {
@@ -31,6 +40,9 @@ static void tv106ResetEncoder(TV106Encoder *state) {
     state->windowDefer = state->windowSendLock = 0;
     state->windowStart = state->windowFrames = state->windowBytes = 0;
     state->captureStart = state->windowEncode = state->windowWrite = 0;
+    state->windowCopy = state->windowVT = state->windowPack = state->windowAssemble = 0;
+    state->windowRequestMax = state->windowReturnMax = 0;
+    state->windowLargestAU = state->windowRequests = state->windowIDRs = 0;
 }
 
 static bool tv106Configure(TV106Encoder *state, int width, int height, int fps) {
@@ -82,30 +94,42 @@ static bool tv106CopyPixels(TV106Encoder *state, const char *bgra, int stride) {
 }
 
 static NSData *tv106Encode(TV106Encoder *state, const char *bgra, int stride, int width, int height,
-                           int fps, BOOL *reset, uint64_t *encodeNanos) {
+                           int fps, BOOL *reset, TV106EncodeTiming *timing) {
     if (width <= 0 || height <= 0 || width > 4096 || height > 4096 ||
         (size_t)width * height > 3000000) return nil;
     uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if ((!state->encoder || state->width != width || state->height != height) &&
         !tv106Configure(state, width, height, fps)) return nil;
+    const uint64_t copyStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (!tv106CopyPixels(state, bgra, stride)) return nil;
+    timing->copyNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - copyStart;
 
     BOOL key = !state->lastKeyNs || start - state->lastKeyNs >= 2000000000ULL;
     __block NSData *bytes = nil;
+    __block BOOL idr = NO;
+    __block uint64_t packNs = 0;
     VTEncodeInfoFlags info = 0;
     NSDictionary *force = key ? @{(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES} : nil;
+    const uint64_t vtStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     OSStatus code = VTCompressionSessionEncodeFrameWithOutputHandler(state->encoder, state->pixel,
         CMTimeMake((int64_t)(start / 1000), 1000000), kCMTimeInvalid,
         (__bridge CFDictionaryRef)force, &info,
         ^(OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {
             if (status == noErr && sample && !(flags & kVTEncodeInfo_FrameDropped)) {
-                BOOL idr = NO;
-                bytes = tv104AnnexB(sample, key, &idr);
+                const uint64_t packStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+                BOOL frameIsIDR = NO;
+                bytes = tv104AnnexB(sample, key, &frameIsIDR);
+                idr = frameIsIDR;
+                packNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - packStart;
             }
         });
     if (code == noErr) code = VTCompressionSessionCompleteFrames(state->encoder, kCMTimeInvalid);
     *reset = state->frames == 0;
-    *encodeNanos = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start;
+    const uint64_t end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    timing->totalNs = end - start;
+    timing->vtNs = end - vtStart - packNs;
+    timing->packNs = packNs;
+    timing->idr = idr;
     if (code != noErr || !bytes.length) return nil;
     if (key) state->lastKeyNs = start;
     state->frames++;
