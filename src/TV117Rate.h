@@ -6,7 +6,7 @@
 // One zero-initialized instance per encoder, used only under the send lock.
 // No receiver clock, new protocol fields or per-frame allocations are needed.
 struct TV117Rate {
-    unsigned bps, goodFrames;
+    unsigned bps, goodFrames, slowFrames;
     bool previousLarge;
     uint64_t lastMs, strikeMs, changedMs, stableMs;
 };
@@ -40,17 +40,26 @@ static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
             s.strikeMs = now;
         }
     }
-    // Demand-driven RFB can go quiet on a still screen. Silence by itself
-    // never earns an increase. A new stable interval requires real traffic.
-    if (s.bps == TV117FullRate || gap || stalled || late || write > 12 || wait > 33) {
-        s.goodFrames = 0;
+    // A delayed request for a small frame may be scheduling jitter. Require
+    // >= 90% timely arrivals, >= 30 timely frames and >= 2 s of traffic.
+    // Serious pressure still invalidates the entire recovery interval.
+    if (s.bps == TV117FullRate || gap || stalled || late || write > 12 || wait >= 150) {
+        s.goodFrames = s.slowFrames = 0;
         s.stableMs = 0;
     } else {
-        if (!s.goodFrames) s.stableMs = now;
-        if (++s.goodFrames >= 30 && now - s.stableMs >= 2000) {
+        if (!s.goodFrames && !s.slowFrames) s.stableMs = now;
+        const bool timely = wait <= 33;
+        if (timely) ++s.goodFrames;
+        else ++s.slowFrames;
+        const bool enough = now - s.stableMs >= 2000 && s.goodFrames + s.slowFrames >= 30;
+        if (enough && s.slowFrames > s.goodFrames / 9) {
+            s.goodFrames = s.slowFrames = 0;
+            s.stableMs = 0;
+        } else if (enough && timely && s.goodFrames >= 30) {
             s.bps += 250000;
             s.changedMs = now;
-            s.goodFrames = 0;
+            s.goodFrames = s.slowFrames = 0;
+            s.stableMs = 0;
         }
     }
     return s.bps;
