@@ -8,8 +8,21 @@ extern "C" {
 void tv115Offer(rfbClientPtr cl, int enabled) {
     TV115Window *w = tv115ForClient(cl);
     if (!w) return;
-    w->offered = enabled != 0;
+    w->offered = (enabled & 1) != 0;
+    __atomic_store_n(&w->sourceOffered,w->offered && (enabled & 2) != 0,__ATOMIC_RELAXED);
+    if (!w->sourceOffered) tv119OnMarker(cl,0);
     w->count = 0;
+}
+// Called only by the authenticated normal-message parser. Ignore labels
+// unless both the H.264 window and the optional source tag were offered.
+int tv119ReadMarker(rfbClientPtr cl) {
+    TV115Window *w = tv115ForClient(cl);
+    uint8_t body[7];
+    uint32_t token;
+    if (!w || !w->sourceOffered || rfbReadExact(cl,(char *)body,sizeof(body)) <= 0 ||
+        !tv119DecodeSource(body,&token)) return 0;
+    tv119OnMarker(cl,token);
+    return 1;
 }
 void tv115Arrived(rfbClientPtr cl) {
     TV115Window *w = tv115ForClient(cl);

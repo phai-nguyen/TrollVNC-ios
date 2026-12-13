@@ -18,6 +18,11 @@ static uint64_t tick = 0;
 static uint64_t tv115Now(void) { return tick += 1000; }
 static bool tv115Allowed(void) { return canPipeline; }
 static TV115Window *tv115ForClient(rfbClientPtr cl) { (void)cl; return &window; }
+static uint32_t marker;
+static void tv119OnMarker(rfbClientPtr cl, uint32_t value) {
+    (void)cl;
+    marker=value;
+}
 #include "../src/TV115Hooks.inc"
 
 void tv111SetH264Selected(rfbClientPtr client, rfbBool selected) {
@@ -49,6 +54,7 @@ int tv106WriteH264(rfbClientPtr client, int width, int height) {
         uint32_t us;
         assert(tv115Prefix(&window, client->updateBuf, client->ublen, tv115Now(), prefix, &us));
         assert(us > 0 && prefix[3] == 2 && prefix[7] == (uint8_t)window.active.id);
+        assert(prefix[15] == (window.sourceTagged ? '1' : '2'));
     }
     frames++;
     client->ublen = 0;
@@ -76,6 +82,27 @@ static void pipeline(rfbClientPtr c, int fd) {
     const uint8_t old[] = {2,0,0,1, 0,0,0,50};
     const uint8_t next[] = {3,1,0,0,0,0,0,48,0,80};
     c->state = RFB_NORMAL;
+    const uint8_t offerSource[] = {2,0,0,3, 0,0,0,50, 0xd4,0x56,0x57,0x32, 0xd4,0x53,0x52,0x31};
+    const uint8_t mark[] = {214,'S','1',1,0,0,0,1}, end[] = {214,'S','1',0,0,0,0,1};
+    input(c,fd,offerSource,sizeof(offerSource));
+    assert(window.offered && window.sourceOffered);
+    c->enableCursorShapeUpdates = TRUE;
+    input(c,fd,next,sizeof(next));
+    rfbMarkRectAsModified(c->screen,0,0,48,80);
+    assert(rfbSendFramebufferUpdate(c,c->modifiedRegion) && window.sourceTagged);
+    input(c,fd,next,sizeof(next));
+    input(c,fd,next,sizeof(next));
+    assert(window.count==2);
+    input(c,fd,mark,sizeof(mark));
+    assert(marker==3 && window.count==2);
+    input(c,fd,end,sizeof(end));
+    assert(marker==2 && window.count==2);
+    input(c,fd,mark,sizeof(mark));
+    input(c,fd,old,sizeof(old));
+    assert(marker==0 && !window.sourceOffered && window.count==0);
+    sraRgnMakeEmpty(c->requestedRegion);
+    const uint32_t previous = window.incoming.id;
+    puts("TVSR1 PASS: negotiated labels, no input or request consumed, legacy opt-out");
     input(c, fd, offer, sizeof(offer));
     assert(c->preferredEncoding == 50 && window.offered);
     c->enableCursorShapeUpdates = TRUE;
@@ -84,7 +111,7 @@ static void pipeline(rfbClientPtr c, int fd) {
     assert(window.count == 2);
     rfbMarkRectAsModified(c->screen, 0, 0, 48, 80);
     assert(rfbSendFramebufferUpdate(c, c->modifiedRegion));
-    assert(window.active.id == 1 && window.carried && !sraRgnEmpty(c->requestedRegion));
+    assert(window.active.id == previous + 1 && window.carried && !sraRgnEmpty(c->requestedRegion));
     assert(sraRgnEmpty(c->modifiedRegion));
     // A second request on a static screen is not permission to duplicate the image.
     const int before = frames;
@@ -92,7 +119,7 @@ static void pipeline(rfbClientPtr c, int fd) {
     assert(window.count == 1);
     rfbMarkRectAsModified(c->screen, 4, 5, 8, 9);
     assert(rfbSendFramebufferUpdate(c, c->modifiedRegion));
-    assert(window.active.id == 2 && !window.carried && sraRgnEmpty(c->requestedRegion));
+    assert(window.active.id == previous + 2 && !window.carried && sraRgnEmpty(c->requestedRegion));
     assert(frames == before + 1);
     // A second viewer removes permission to carry another request.
     input(c, fd, next, sizeof(next));

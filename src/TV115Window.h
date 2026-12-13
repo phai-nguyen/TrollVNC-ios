@@ -8,6 +8,7 @@
 // Private opt-in pseudo-encoding. A tagged update is exactly [TVW2, Open H.264].
 // The first rectangle has no body. Its first 8 bytes are two network-order u32s.
 #define TV115_TAG 0xd4565732u
+#define TV119_SOURCE_TAG 0xd4535231u
 typedef struct {
     uint32_t id;
     uint64_t receivedNs;
@@ -20,6 +21,8 @@ typedef struct {
     unsigned count;
     TV115Request active;              // output thread only, through the end of the write
     bool tagged, carried;
+    bool sourceOffered; // input thread and updateMutex
+    bool sourceTagged;  // current output only
 } TV115Window;
 
 static inline void tv115Record(TV115Window *w, bool full, bool incremental, bool regionEmpty) {
@@ -37,6 +40,7 @@ static inline void tv115Record(TV115Window *w, bool full, bool incremental, bool
 
 static inline bool tv115Take(TV115Window *w, bool eligible) {
     w->tagged = eligible && w->offered && w->count != 0;
+    w->sourceTagged = w->tagged && w->sourceOffered;
     w->carried = w->tagged && w->count == 2;
     if (w->tagged) w->active = w->queued[0];
     if (w->carried) w->queued[0] = w->queued[1];
@@ -61,6 +65,17 @@ static inline bool tv115Prefix(const TV115Window *w, const void *source, size_t 
     out[3] = 2;
     tv115BE32(out + 4, w->active.id);
     tv115BE32(out + 8, *serviceUs);
-    tv115BE32(out + 12, TV115_TAG);
+    tv115BE32(out + 12, w->sourceTagged ? TV119_SOURCE_TAG : TV115_TAG);
+    return true;
+}
+
+// Fixed-size diagnostic record following message type 214. No coordinates,
+// input injection, clipboard payload, request credits or device identifiers.
+static inline bool tv119DecodeSource(const uint8_t in[7], uint32_t *token) {
+    if (in[0] != 'S' || in[1] != '1' || in[2] > 1) return false;
+    uint32_t run = ((uint32_t)in[3] << 24) | ((uint32_t)in[4] << 16) |
+                   ((uint32_t)in[5] << 8) | in[6];
+    if (!run || run > 0x7fffffffu) return false;
+    *token = (run << 1) | in[2];
     return true;
 }

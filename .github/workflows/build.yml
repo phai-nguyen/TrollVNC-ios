@@ -101,6 +101,10 @@ jobs:
           "$RUNNER_TEMP/test-h264-half"
           clang -std=c11 -Wall -Wextra -Werror tests/test-h264-window.c -o "$RUNNER_TEMP/test-h264-window"
           "$RUNNER_TEMP/test-h264-window"
+          for test in origin source; do
+            clang -std=c11 -O2 -Wall -Wextra -Werror "tests/test-$test.c" -o "$RUNNER_TEMP/test-$test"
+            "$RUNNER_TEMP/test-$test"
+          done
       - name: Apply H.264 sender patch
         run: git -C VNCServerSource apply "$GITHUB_WORKSPACE/scripts/libvncserver-openh264.patch"
       - name: Test RFB H.264 resize and fallback
