@@ -224,6 +224,7 @@
 
 "To unblock previously blocked clients, restart the VNC service. The temporary block list is cleared on service restart." = "";
 "H.264 · 60 FPS" = "H.264 · 60 FPS";
-"Only applies at a preferred rate of 60 FPS or more. Faster downscaling uses a lighter filter when all viewers use H.264. Limiting peaks may soften text during motion. Turn both off to compare with V10.12." = "Only applies at a preferred rate of 60 FPS or more. Faster downscaling uses a lighter filter when all viewers use H.264. Limiting peaks may soften text during motion. Turn both off to compare with V10.12.";
+"At 60 FPS with reduced send delay and one compatible Receiver, adaptive bitrate lowers the target from 3 to as little as 1.5 Mbps during repeated stalls. Text may look softer. Turn it off for a fixed 3 Mbps target." = "At 60 FPS with reduced send delay and one compatible Receiver, adaptive bitrate lowers the target from 3 to as little as 1.5 Mbps during repeated stalls. Text may look softer. Turn it off for a fixed 3 Mbps target.";
+"Adaptive bitrate" = "Adaptive bitrate";
 "Faster downscaling" = "Faster downscaling";
 "Limit bitrate peaks" = "Limit bitrate peaks";

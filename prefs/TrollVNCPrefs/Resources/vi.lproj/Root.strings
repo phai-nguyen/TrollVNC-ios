@@ -108,6 +108,7 @@
 
 "Reduce H.264 send delay" = "Giảm thời gian chờ gửi H.264";
 "H.264 · 60 FPS" = "H.264 · 60 FPS";
-"Only applies at a preferred rate of 60 FPS or more. Faster downscaling uses a lighter filter when all viewers use H.264. Limiting peaks may soften text during motion. Turn both off to compare with V10.12." = "Chỉ áp dụng khi tốc độ ưu tiên từ 60 FPS. Thu nhỏ nhanh hoạt động khi mọi máy xem đều dùng H.264. Giới hạn đỉnh dữ liệu có thể làm chữ mờ hơn khi cuộn. Tắt cả hai để so với V10.12.";
+"At 60 FPS with reduced send delay and one compatible Receiver, adaptive bitrate lowers the target from 3 to as little as 1.5 Mbps during repeated stalls. Text may look softer. Turn it off for a fixed 3 Mbps target." = "Khi bật 60 FPS, giảm thời gian chờ và có một Receiver tương thích, tốc độ dữ liệu mục tiêu sẽ tự giảm từ 3 xuống tối thiểu 1,5 Mb/s nếu gửi chậm nhiều lần. Chữ có thể mờ hơn. Tắt để giữ mức 3 Mb/s.";
+"Adaptive bitrate" = "Tự điều chỉnh bitrate";
 "Faster downscaling" = "Thu nhỏ nhanh";
 "Limit bitrate peaks" = "Giới hạn đỉnh dữ liệu";

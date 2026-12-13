@@ -93,6 +93,8 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror tests/test-h264-publish.cpp -o "$RUNNER_TEMP/test-h264-publish"
           "$RUNNER_TEMP/test-h264-publish"
+          c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-h264-rate.cpp -o "$RUNNER_TEMP/test-h264-rate"
+          "$RUNNER_TEMP/test-h264-rate"
           c++ -std=c++17 -O2 -Wall -Wextra -Werror tests/test-h264-half.cpp -o "$RUNNER_TEMP/test-h264-half"
           "$RUNNER_TEMP/test-h264-half"
           clang -std=c11 -Wall -Wextra -Werror tests/test-h264-window.c -o "$RUNNER_TEMP/test-h264-window"

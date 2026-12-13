@@ -50,6 +50,10 @@ NS_ASSUME_NONNULL_BEGIN
 #if defined(TV106_RFB_H264)
 // Main thread only. Render and surface transfer time for the current callback.
 @property(nonatomic, readonly) uint64_t lastSourceNs;
+@property(nonatomic, readonly) uint64_t lastRenderNs;
+@property(nonatomic, readonly) uint64_t lastTransferNs;
+@property(nonatomic, readonly) uint64_t lastWrapNs;
+@property(nonatomic, readonly) uint64_t unchangedFrames;
 #endif
 
 /** Returns the shared singleton instance. */

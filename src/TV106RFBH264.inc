@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #import <VideoToolbox/VideoToolbox.h>
 #import <CoreVideo/CoreVideo.h>
+#include "TV117Rate.h"
 #import "../app/TrollVNC/TrollVNC/TV101OpenH264.h"
 #import "../app/TrollVNC/TrollVNC/TV104AnnexB.h"
 
@@ -12,6 +13,8 @@ typedef struct {
     unsigned frames;
     uint64_t lastKeyNs;
     bool limitAccepted;
+    TV117Rate rate;
+    uint64_t renderStart, transferStart, wrapStart, unchangedStart;
     uint64_t publishStart, delayedStart, replacedStart, windowEarly;
     uint64_t sourceStart, scaleStart, fastStart, boxStart, windowMaxWrite, windowReturnFrame;
     unsigned encodeStartCount, windowLarge;
@@ -42,6 +45,8 @@ static void tv106ResetEncoder(TV106Encoder *state) {
     state->frames = 0;
     state->lastKeyNs = 0;
     state->limitAccepted = false;
+    state->rate = {};
+    state->renderStart = state->transferStart = state->wrapStart = state->unchangedStart = 0;
     state->publishStart = state->delayedStart = state->replacedStart = state->windowEarly = 0;
     state->sourceStart = state->scaleStart = state->fastStart = state->boxStart = 0;
     state->windowMaxWrite = state->windowReturnFrame = 0;
@@ -75,17 +80,17 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, 
         (__bridge NSString *)kVTCompressionPropertyKey_ExpectedFrameRate: @(fps),
         (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameInterval: @(fps * keySeconds),
         (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: @(keySeconds),
-        (__bridge NSString *)kVTCompressionPropertyKey_AverageBitRate: @3000000
+        (__bridge NSString *)kVTCompressionPropertyKey_AverageBitRate: @(TV117FullRate)
     };
     if (code == noErr) code = VTSessionSetProperties(state->encoder, (__bridge CFDictionaryRef)settings);
-    // Optional, in bytes per decode-time interval. The average stays at 3 Mbit/s.
+    // Optional, in bytes per decode-time interval. Independent of the adaptive mean.
     // A rejected hint must never disable the baseline encoder.
     if (code == noErr && limitBursts) {
         NSArray *limits = @[@125000, @0.25];
         OSStatus result = VTSessionSetProperty(state->encoder, kVTCompressionPropertyKey_DataRateLimits,
                                                (__bridge CFArrayRef)limits);
         state->limitAccepted = result == noErr;
-        TVLog(@"V10.16 RFB50 phase=rateLimit bytes=125000 seconds=0.25 status=%d", (int)result);
+        TVLog(@"V10.17 RFB50 phase=rateLimit bytes=125000 seconds=0.25 status=%d", (int)result);
     }
     if (code == noErr) code = VTCompressionSessionPrepareToEncodeFrames(state->encoder);
     if (code != noErr) {
@@ -95,6 +100,7 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, 
     }
     state->width = width;
     state->height = height;
+    state->rate.bps = TV117FullRate;
     return true;
 }
 

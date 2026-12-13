@@ -46,6 +46,11 @@ void CARenderServerRenderDisplay(kern_return_t a, CFStringRef b, IOSurfaceRef su
 @implementation ScreenCapturer {
     NSDictionary *mRenderProperties;
     IOSurfaceRef mScreenSurface;
+#if defined(TV106_RFB_H264)
+    // Main-queue only. The surface is fixed for the lifetime of the capturer.
+    CVPixelBufferRef mSurfacePixel;
+    CMVideoFormatDescriptionRef mSurfaceFormat;
+#endif
     CADisplayLink *mDisplayLink;
     void (^mFrameHandler)(CMSampleBufferRef sampleBuffer);
     NSInteger mMinFps;
@@ -181,12 +186,25 @@ static CFIndex sDirtyFrameCount = 0;
 
     CFIndex dirtyFrameCount = CARenderServerGetDirtyFrameCount(NULL);
     if (dirtyFrameCount == sDirtyFrameCount) {
+#if defined(TV106_RFB_H264)
+        ++_unchangedFrames;
+#endif
         return NO; // No change
     }
 
     // Fast ~20ms, sRGB, while the image is GOOD. Recommended.
+#if defined(TV106_RFB_H264)
+    const uint64_t renderStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#endif
     CARenderServerRenderDisplay(0 /* Main Display */, CFSTR("LCD"), srcSurface, 0, 0);
+#if defined(TV106_RFB_H264)
+    const uint64_t transferStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    _lastRenderNs = transferStart - renderStart;
+#endif
     IOSurfaceAcceleratorTransferSurface(accelerator, srcSurface, dstSurface, NULL, NULL, NULL, NULL);
+#if defined(TV106_RFB_H264)
+    _lastTransferNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - transferStart;
+#endif
 
     sDirtyFrameCount = dirtyFrameCount;
     return YES;
@@ -312,6 +330,9 @@ static CFIndex sDirtyFrameCount = 0;
             mDisplayLink = nil;
         }
         mFrameHandler = nil;
+#if defined(TV106_RFB_H264)
+        [self clearSurfaceWrappers];
+#endif
     };
 
     if ([NSThread isMainThread]) {
@@ -388,6 +409,15 @@ static CFIndex sDirtyFrameCount = 0;
 
 #pragma mark - Private Methods
 
+#if defined(TV106_RFB_H264)
+- (void)clearSurfaceWrappers {
+    if (mSurfaceFormat) CFRelease(mSurfaceFormat);
+    if (mSurfacePixel) CVPixelBufferRelease(mSurfacePixel);
+    mSurfaceFormat = NULL;
+    mSurfacePixel = NULL;
+}
+#endif
+
 - (void)onDisplayLink:(CADisplayLink *)link {
     if (!mFrameHandler)
         return;
@@ -404,21 +434,31 @@ static CFIndex sDirtyFrameCount = 0;
         return; // No change, nothing to do
     }
 
-    // Wrap IOSurface in a CVPixelBuffer (zero-copy)
     CVPixelBufferRef pixelBuffer = NULL;
-    NSDictionary *attrs = @{(NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{}};
-    CVReturn cvret = CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault, mScreenSurface,
-                                                      (__bridge CFDictionaryRef)attrs, &pixelBuffer);
-    if (cvret != kCVReturnSuccess || !pixelBuffer) {
-        return;
-    }
-
-    // Create format description from the pixel buffer
     CMVideoFormatDescriptionRef formatDesc = NULL;
-    OSStatus status = CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, pixelBuffer, &formatDesc);
-    if (status != noErr || !formatDesc) {
-        CVPixelBufferRelease(pixelBuffer);
-        return;
+#if defined(TV106_RFB_H264)
+    const uint64_t wrapStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    // Reuse only metadata for this same IOSurface. handleFramebuffer reads
+    // and unlocks its pixels synchronously. Each sample keeps its own PTS.
+    if (mSurfacePixel && CVPixelBufferGetIOSurface(mSurfacePixel) != mScreenSurface)
+        [self clearSurfaceWrappers];
+    pixelBuffer = mSurfacePixel;
+    formatDesc = mSurfaceFormat;
+#endif
+    if (!pixelBuffer) {
+        NSDictionary *attrs = @{(NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{}};
+        CVReturn cvret = CVPixelBufferCreateWithIOSurface(kCFAllocatorDefault, mScreenSurface,
+                                                          (__bridge CFDictionaryRef)attrs, &pixelBuffer);
+        if (cvret != kCVReturnSuccess || !pixelBuffer) return;
+        OSStatus desc = CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, pixelBuffer, &formatDesc);
+        if (desc != noErr || !formatDesc) {
+            CVPixelBufferRelease(pixelBuffer);
+            return;
+        }
+#if defined(TV106_RFB_H264)
+        mSurfacePixel = pixelBuffer;
+        mSurfaceFormat = formatDesc;
+#endif
     }
 
     // Build timing from CADisplayLink
@@ -429,18 +469,26 @@ static CFIndex sDirtyFrameCount = 0;
     timing.decodeTimeStamp = kCMTimeInvalid;
 
     CMSampleBufferRef sampleBuffer = NULL;
-    status = CMSampleBufferCreateForImageBuffer(kCFAllocatorDefault, pixelBuffer, true, NULL, NULL, formatDesc, &timing,
+    OSStatus status = CMSampleBufferCreateForImageBuffer(kCFAllocatorDefault, pixelBuffer, true, NULL, NULL, formatDesc, &timing,
                                                 &sampleBuffer);
 
+#if defined(TV106_RFB_H264)
+    _lastWrapNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - wrapStart;
+    if (status != noErr || !sampleBuffer) {
+        [self clearSurfaceWrappers];
+        [self forceNextFrameUpdate];
+        return;
+    }
+#endif
     if (status == noErr && sampleBuffer) {
         mFrameHandler(sampleBuffer);
         CFRelease(sampleBuffer);
     }
 
-    if (formatDesc)
-        CFRelease(formatDesc);
-    if (pixelBuffer)
-        CVPixelBufferRelease(pixelBuffer);
+#if !defined(TV106_RFB_H264)
+    CFRelease(formatDesc);
+    CVPixelBufferRelease(pixelBuffer);
+#endif
 }
 
 @end
