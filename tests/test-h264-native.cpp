@@ -23,7 +23,40 @@ static void testLayout(unsigned sw,unsigned sh,int q) {
     }
 }
 
+static void testAppleDrops() {
+    for (int mask=0;mask<128;++mask) {
+        const bool retry=tv124SoftDrop(mask&1,mask&2,mask&4,mask&8,mask&16,mask&32,mask&64);
+        assert(retry == (mask == (1|4|8|16|32)));
+    }
+    assert(tv124PTS(9001,8)==9);
+    assert(tv124PTS(9002,9)==10);
+    assert(tv124PTS(101000,10)==101);
+    TV124Apple a={};
+    assert(tv124Ready(a,1244,2212));
+    tv124Sent(a,true,false);
+    tv124Sent(a,true,true);
+    assert(a.sent==2 && a.recovered==1 && tv124Ready(a,1244,2212));
+    tv124Backoff(a);
+    for (int i=0;i<120;++i) {
+        assert(!tv124Ready(a,1244,2212));
+        tv124Sent(a,false,false);
+    }
+    assert(tv124Ready(a,1244,2212));
+    tv124Backoff(a);
+    for (int i=0;i<20000;++i) {
+        tv124Sent(a,false,false);
+        assert(!tv124Ready(a,1244,2212));
+    }
+    assert(tv124Ready(a,2208,1242));
+    assert(a.strikes==0 && a.cooldown==0 && a.switches==2 && a.sent==2 && a.recovered==1);
+    tv124Backoff(a);
+    assert(tv124Ready(a,1244,2212));
+    assert(a.strikes==0 && a.switches==3);
+    puts("PASS Apple drop classification, increasing PTS, 120-frame backoff, retry cap and resize");
+}
+
 int main() {
+    testAppleDrops();
     for (int q=0;q<4;++q) {
         testLayout(1242,2208,q);
         testLayout(1080,1920,q);

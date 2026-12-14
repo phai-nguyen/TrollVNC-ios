@@ -31,6 +31,46 @@ static inline bool tv123LowLatency(int mode,bool full,bool single,bool failed,bo
     return mode==TV123Apple && full && single && !failed && (direct || active);
 }
 
+// Only an explicit drop of a non-key frame without output is recoverable.
+// A missing callback, a codec error or malformed data still takes the hard fallback.
+static inline bool tv124SoftDrop(bool apple, bool key, bool completed, bool callback,
+                                 bool statusOK, bool dropped, bool sample) {
+    return apple && !key && completed && callback && statusOK && dropped && !sample;
+}
+
+static inline uint64_t tv124PTS(uint64_t nowNs, uint64_t lastUs) {
+    return nowNs / 1000 > lastUs ? nowNs / 1000 : lastUs + 1;
+}
+
+// Per viewer, outside the VT session. Bound profile switches when C repeatedly
+// drops both attempts. Only a change of dimensions or a new viewer resets the cap.
+struct TV124Apple {
+    int width, height;
+    unsigned cooldown, strikes;
+    unsigned sent, drops, recovered, switches;
+};
+static inline bool tv124Ready(TV124Apple &a, int width, int height) {
+    if (a.width != width || a.height != height) {
+        a.width = width;
+        a.height = height;
+        a.cooldown = a.strikes = 0;
+    }
+    return !a.cooldown && a.strikes < 2;
+}
+static inline void tv124Backoff(TV124Apple &a) {
+    ++a.switches;
+    ++a.strikes;
+    a.cooldown = a.strikes == 1 ? 120 : 0;
+}
+static inline void tv124Sent(TV124Apple &a, bool apple, bool retried) {
+    if (apple) {
+        ++a.sent;
+        if (retried) ++a.recovered;
+    } else if (a.cooldown) {
+        --a.cooldown;
+    }
+}
+
 struct TV123Times {
     unsigned histogram[252], count, direct;
 };
