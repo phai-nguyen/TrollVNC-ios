@@ -23,6 +23,13 @@ static void tv119OnMarker(rfbClientPtr cl, uint32_t value) {
     (void)cl;
     marker=value;
 }
+static unsigned acknowledgments, refreshes;
+static void tv121OnFeedback(rfbClientPtr cl, uint32_t seq, uint64_t ns, uint32_t holdUs,
+                            unsigned pending, bool refresh) {
+    assert(cl && seq && ns && holdUs == 0x010203u && pending < 3);
+    ++acknowledgments;
+    if (refresh) ++refreshes;
+}
 #include "../src/TV115Hooks.inc"
 
 void tv111SetH264Selected(rfbClientPtr client, rfbBool selected) {
@@ -55,6 +62,7 @@ int tv106WriteH264(rfbClientPtr client, int width, int height) {
         assert(tv115Prefix(&window, client->updateBuf, client->ublen, tv115Now(), prefix, &us));
         assert(us > 0 && prefix[3] == 2 && prefix[7] == (uint8_t)window.active.id);
         assert(prefix[15] == (window.sourceTagged ? '1' : '2'));
+        assert((tv121Read32(prefix+12) == TV121_PUSH_TAG) == window.pushing);
     }
     frames++;
     client->ublen = 0;
@@ -144,6 +152,51 @@ static void pipeline(rfbClientPtr c, int fd) {
     puts("TVW2 socket pair PASS: offer, two full requests, idle, viewer change, opt-out");
 }
 
+static void testSubscription(rfbClientPtr c, int fd, char *landscape) {
+    const uint8_t offer[] = {2,0,0,5, 0,0,0,50, 0xd4,0x56,0x57,0x32,
+        0xd4,0x53,0x52,0x31, 0xd4,0x50,0x53,0x31, 0xff,0xff,0xff,0x21};
+    const uint8_t first[] = {3,0,0,0,0,0,0,48,0,80};
+    const uint8_t rotated[] = {3,0,0,0,0,0,0,80,0,48};
+    uint8_t ack[] = {215,'P','1',0,0,0,0,1,0,1,2,3};
+    input(c,fd,offer,sizeof(offer));
+    assert(window.push.offered && c->useNewFBSize && !c->useExtDesktopSize);
+    c->enableCursorShapeUpdates = TRUE;
+    input(c,fd,first,sizeof(first));
+    const int before = frames;
+    for (unsigned i = 0; i < 3; ++i) {
+        rfbMarkRectAsModified(c->screen,0,0,48,80);
+        assert(rfbSendFramebufferUpdate(c,c->modifiedRegion));
+        assert(window.pushing && window.depth == i + 1);
+        assert(!!sraRgnEmpty(c->requestedRegion) == (i == 2));
+    }
+    assert(frames == before + 3);
+    input(c,fd,ack,sizeof(ack));
+    input(c,fd,ack,sizeof(ack));
+    assert(acknowledgments == 1 && !sraRgnEmpty(c->requestedRegion));
+    assert(rfbSendFramebufferUpdate(c,c->modifiedRegion) && frames == before + 3);
+    ack[7] = 2;
+    ack[3] = 1;
+    input(c,fd,ack,sizeof(ack));
+    assert(refreshes == 1 && !sraRgnEmpty(c->modifiedRegion));
+    assert(rfbSendFramebufferUpdate(c,c->modifiedRegion) && frames == before + 4);
+    rfbNewFramebuffer(c->screen,landscape,80,48,8,3,4);
+    assert(rfbSendFramebufferUpdate(c,c->modifiedRegion));
+    uint8_t size[16];
+    readBytes(fd,size,sizeof(size));
+    assert(tv121Read32(size+12) == (uint32_t)rfbEncodingNewFBSize);
+    ack[7] = 3;
+    input(c,fd,ack,sizeof(ack));
+    assert(!window.push.running && sraRgnEmpty(c->requestedRegion) && refreshes == 1);
+    input(c,fd,rotated,sizeof(rotated));
+    assert(rfbSendFramebufferUpdate(c,c->modifiedRegion));
+    assert(window.pushing && window.active.id == 5 && window.depth == 1);
+    canPipeline = false;
+    rfbMarkRectAsModified(c->screen,0,0,80,48);
+    assert(rfbSendFramebufferUpdate(c,c->modifiedRegion));
+    assert(!window.push.running && !window.tagged && sraRgnEmpty(c->requestedRegion));
+    puts("TVP1 RFB PASS: one request, three frames, duplicate ACK, idle, refresh, resize, old ACK, multi-viewer");
+}
+
 int main(void) {
     char portrait[48 * 80 * 4] = {0}, landscape[80 * 48 * 4] = {0};
     int sockets[2];
@@ -197,6 +250,7 @@ int main(void) {
     assert(rfbSendFramebufferUpdate(client, client->modifiedRegion));
     assert(frames == 2 && client->preferredEncoding == 50);
 
+    testSubscription(client,sockets[1],landscape);
     rfbCloseClient(client);
     rfbScreenCleanup(screen);
     close(sockets[1]);

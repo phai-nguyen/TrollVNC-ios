@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// LibVNCServer callbacks. Each credit is one actual, authenticated, ordinary
-// full-frame request. No frames are scheduled without a matching request.
+// Authenticated full-frame requests arm TVW2 or, with explicit TVP1
+// negotiation, a bounded subscription. All state transitions use updateMutex.
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -8,6 +8,8 @@ extern "C" {
 void tv115Offer(rfbClientPtr cl, int enabled) {
     TV115Window *w = tv115ForClient(cl);
     if (!w) return;
+    tv121Stop(&w->push);
+    w->push.offered = (enabled & 7) == 7;
     w->offered = (enabled & 1) != 0;
     __atomic_store_n(&w->sourceOffered,w->offered && (enabled & 2) != 0,__ATOMIC_RELAXED);
     if (!w->sourceOffered) tv119OnMarker(cl,0);
@@ -43,7 +45,43 @@ void tv115Requested(rfbClientPtr cl, const rfbFramebufferUpdateRequestMsg *reque
 // Also called with eligible=0 when resizing, changing mode or sending Raw.
 int tv115Consume(rfbClientPtr cl, int eligible) {
     TV115Window *w = tv115ForClient(cl);
-    return w && tv115Take(w, eligible && w->offered && tv115Allowed());
+    if (!w) return 0;
+    const bool ok = eligible && w->offered && tv115Allowed();
+    const uint64_t now = w->push.offered ? tv115Now() : 0;
+    w->pushing = tv121Reserve(&w->push, ok, w->count == 1, now);
+    if (w->pushing) {
+        w->tagged = w->sourceTagged = true;
+        w->active.id = w->push.last;
+        w->active.receivedNs = now;
+        w->count = 0;
+        w->depth = w->push.pending;
+        w->resumedNs = w->push.resumedNs;
+        w->push.resumedNs = 0;
+        w->carried = w->depth < TV121MaxPending;
+        return w->carried;
+    }
+    return tv115Take(w, ok);
+}
+
+// The parser reads the entire packet before taking updateMutex. A late ACK
+// after reset is consumed but grants nothing. 2 requests a decoder refresh.
+int tv121Feedback(rfbClientPtr cl, const uint8_t body[11]) {
+    TV115Window *w = tv115ForClient(cl);
+    if (!w || body[0] != 'P' || body[1] != '1' || body[2] > 1) return -1;
+    if (!w->push.offered) return w->push.last ? 0 : -1;
+    const uint32_t seq = tv121Read32(body + 3);
+    uint64_t elapsed = 0;
+    if (!tv121Release(&w->push, seq, tv115Now(), &elapsed)) return 0;
+    tv121OnFeedback(cl, seq, elapsed, tv121Read32(body + 7), w->push.pending, body[2] != 0);
+    return body[2] ? 2 : 1;
+}
+
+// Raw fallback BEFORE writing the first H.264 byte must end the subscription.
+int tv121Cancel(rfbClientPtr cl) {
+    TV115Window *w = tv115ForClient(cl);
+    if (!w || !w->push.running) return 0;
+    tv121Stop(&w->push);
+    return 1;
 }
 #ifdef __cplusplus
 }

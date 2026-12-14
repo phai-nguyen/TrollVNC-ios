@@ -1,9 +1,9 @@
 --- a/src/libvncserver/main.c
 +++ b/src/libvncserver/main.c
-@@ -451,6 +451,16 @@
- 
+@@ -451,6 +451,16 @@ void rfbMarkRectAsModified(rfbScreenInfoPtr screen,int x1,int y1,int x2,int y2)
+
  #if defined(LIBVNCSERVER_HAVE_LIBPTHREAD) || defined(LIBVNCSERVER_HAVE_WIN32THREADS)
- 
+
 +extern int tv111H264Defer(rfbClientPtr cl);
 +extern void tv111SenderTiming(rfbClientPtr cl, uint64_t deferNs, uint64_t lockNs);
 +
@@ -17,7 +17,7 @@
  static THREAD_ROUTINE_RETURN_TYPE
  clientOutput(void *data)
  {
-@@ -493,7 +503,12 @@
+@@ -493,7 +503,12 @@ clientOutput(void *data)
          
          /* OK, now, to save bandwidth, wait a little while for more
             updates to come along. */
@@ -28,11 +28,11 @@
 +        const uint64_t deferStart = h264 ? tv111Now() : 0;
 +        if (!h264 || deferMs > 0) { THREAD_SLEEP_MS(deferMs); }
 +        const uint64_t deferred = h264 ? tv111Now() - deferStart : 0;
- 
+
          /* Now, get the region we're going to update, and remove
             it from cl->modifiedRegion _before_ we send the update.
-@@ -505,7 +520,10 @@
- 
+@@ -505,7 +520,10 @@ clientOutput(void *data)
+
          /* Now actually send the update. */
  	rfbIncrClientRef(cl);
 +        const uint64_t lockStart = h264 ? tv111Now() : 0;
@@ -44,7 +44,7 @@
  	rfbDecrClientRef(cl);
 --- a/src/libvncserver/rfbserver.c
 +++ b/src/libvncserver/rfbserver.c
-@@ -39,6 +39,18 @@
+@@ -39,6 +39,20 @@
  #include "private.h"
  #include "rfb/rfbconfig.h"
 
@@ -59,29 +59,56 @@
 +extern void tv115Requested(rfbClientPtr cl, const rfbFramebufferUpdateRequestMsg *request, int empty);
 +extern int tv115Consume(rfbClientPtr cl, int eligible);
 +extern int tv119ReadMarker(rfbClientPtr cl);
++extern int tv121Feedback(rfbClientPtr cl, const uint8_t body[11]);
++extern int tv121Cancel(rfbClientPtr cl);
 +
  #ifdef LIBVNCSERVER_HAVE_FCNTL_H
  #include <fcntl.h>
  #endif
-@@ -2353,8 +2365,12 @@
+@@ -2353,8 +2367,34 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
       *
       * Currently: cl->enableCursorShapeUpdates can *never* be turned off...
       */
++    case 215: /* TVP1 delivery feedback, after authentication */
++    {
++        uint8_t body[11];
++        if (rfbReadExact(cl, (char *)body, sizeof(body)) <= 0) {
++            rfbCloseClient(cl);
++            return;
++        }
++        LOCK(cl->updateMutex);
++        const int ack = tv121Feedback(cl, body);
++        if (ack > 0 && cl->preferredEncoding == trollVNCEncodingH264) {
++            if (sraRgnEmpty(cl->requestedRegion) || ack == 2) {
++                sraRegionPtr all = sraRgnCreateRect(0, 0, cl->screen->width, cl->screen->height);
++                sraRgnOr(cl->requestedRegion, all);
++                if (ack == 2) sraRgnOr(cl->modifiedRegion, all);
++                sraRgnDestroy(all);
++                TSIGNAL(cl->updateCond);
++            }
++        }
++        UNLOCK(cl->updateMutex);
++        if (ack < 0) rfbCloseClient(cl);
++        return;
++    }
 +    case 214: /* TVSR1 source marker, permitted only after explicit opt-in */
 +        if (!tv119ReadMarker(cl)) rfbCloseClient(cl);
 +        return;
      case rfbSetEncodings:
      {
 +        int tv115Offered = 0;
- 
+
          if ((n = rfbReadExact(cl, ((char *)&msg) + 1,
                             sz_rfbSetEncodingsMsg - 1)) <= 0) {
-@@ -2410,6 +2426,16 @@
- 
+@@ -2410,6 +2450,19 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
+
              switch (enc) {
- 
+
 +            case 0xd4565732u: /* TVW2: private two-request window */
 +                tv115Offered |= 1;
++                break;
++            case 0xd4505331u: /* TVP1 also requires TVW2 and TVSR1 */
++                tv115Offered |= 4;
 +                break;
 +            case 0xd4535231u: /* TVSR1, same prefix as TVW2 */
 +                tv115Offered |= 2;
@@ -93,43 +120,45 @@
              case rfbEncodingCopyRect:
  		cl->useCopyRect = TRUE;
                  break;
-@@ -2625,6 +2651,8 @@
- 
- 
- 
+@@ -2625,6 +2678,8 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
+
+
+
 +        if (cl->preferredEncoding == trollVNCEncodingH264)
 +            cl->useCopyRect = FALSE;
          if (cl->preferredEncoding == -1) {
              if (lastPreferredEncoding==-1) {
                  cl->preferredEncoding = rfbEncodingRaw;
-@@ -2646,6 +2674,10 @@
+@@ -2646,6 +2701,11 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
            }
          }
          
 +        tv111SetH264Selected(cl, cl->preferredEncoding == trollVNCEncodingH264);
 +        LOCK(cl->updateMutex);
++        if (tv121Cancel(cl)) sraRgnMakeEmpty(cl->requestedRegion);
 +        tv115Offer(cl, cl->preferredEncoding == trollVNCEncodingH264 ? tv115Offered : 0);
 +        UNLOCK(cl->updateMutex);
  	if (cl->enableCursorPosUpdates && !cl->enableCursorShapeUpdates) {
  	  rfbLog("Disabling cursor position updates for client %s\n",
  		 cl->host);
-@@ -2668,6 +2700,7 @@
+@@ -2668,6 +2728,7 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
              return;
          }
- 
+
 +        tv115Arrived(cl);
          rfbStatRecordMessageRcvd(cl, msg.type, sz_rfbFramebufferUpdateRequestMsg,sz_rfbFramebufferUpdateRequestMsg);
- 
+
          /* The values come in based on the scaled screen, we need to convert them to
-@@ -2689,6 +2722,7 @@
+@@ -2689,6 +2750,8 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
  			   msg.fur.y+msg.fur.h);
- 
+
          LOCK(cl->updateMutex);
++        if (tv121Cancel(cl)) sraRgnMakeEmpty(cl->requestedRegion);
 +        tv115Requested(cl, &msg.fur, sraRgnEmpty(cl->requestedRegion));
  	sraRgnOr(cl->requestedRegion,tmpRegion);
- 
+
  	if (!cl->readyForSetColourMapEntries) {
-@@ -3204,6 +3238,12 @@
+@@ -3204,6 +3267,12 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
      if (cl->useNewFBSize && cl->newFBSizePending) {
        LOCK(cl->updateMutex);
        cl->newFBSizePending = FALSE;
@@ -142,10 +171,10 @@
        UNLOCK(cl->updateMutex);
        fu->type = rfbFramebufferUpdate;
        fu->nRects = Swap16IfLE(1);
-@@ -3354,6 +3394,25 @@
+@@ -3354,6 +3423,25 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
       * updateCopyRegion to this.
       */
- 
+
 +    int encoding = cl->preferredEncoding;
 +    if (cl->preferredEncoding == trollVNCEncodingH264) {
 +        sraRegionPtr full = sraRgnCreateRect(0, 0, cl->screen->width, cl->screen->height);
@@ -168,13 +197,13 @@
      updateCopyRegion = sraRgnCreateRgn(cl->copyRegion);
      sraRgnAnd(updateCopyRegion,cl->requestedRegion);
      tmpRegion = sraRgnCreateRgn(cl->requestedRegion);
-@@ -3382,7 +3441,13 @@
+@@ -3382,7 +3470,13 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
       sraRgnSubtract(cl->modifiedRegion,updateRegion);
       sraRgnSubtract(cl->modifiedRegion,updateCopyRegion);
- 
+
 -     sraRgnMakeEmpty(cl->requestedRegion);
-+     /* Keep this full region only if two distinct full requests were received.
-+      * modifiedRegion remains empty until new content arrives. */
++     /* TVW2 carries a second request. TVP1 retains the full region only
++      * below its ACK limit. modifiedRegion still requires new content. */
 +     if (!tv115Consume(cl, encoding == trollVNCEncodingH264 &&
 +            !sraRgnEmpty(updateRegion) && !sendCursorShape && !sendCursorPos &&
 +            !sendKeyboardLedState && !sendSupportedMessages && !sendSupportedEncodings &&
@@ -183,10 +212,10 @@
       sraRgnMakeEmpty(cl->copyRegion);
       cl->copyDX = 0;
       cl->copyDY = 0;
-@@ -3580,7 +3645,22 @@
+@@ -3580,7 +3674,25 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
          if (cl->screen!=cl->scaledScreen)
              rfbScaledCorrection(cl->screen, cl->scaledScreen, &x, &y, &w, &h, "rfbSendFramebufferUpdate");
- 
+
 -        switch (cl->preferredEncoding) {
 +        switch (encoding) {
 +        case trollVNCEncodingH264: {
@@ -198,6 +227,9 @@
 +                goto updateFailed;
 +            }
 +            if (result == 0) {
++                LOCK(cl->updateMutex);
++                if (tv121Cancel(cl)) sraRgnMakeEmpty(cl->requestedRegion);
++                UNLOCK(cl->updateMutex);
 +                tv106ResetH264(cl);
 +                if (!rfbSendRectEncodingRaw(cl, x, y, w, h))
 +                    goto updateFailed;

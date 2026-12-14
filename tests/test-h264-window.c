@@ -3,7 +3,36 @@
 #include <assert.h>
 #include <stdio.h>
 
+static void testPush(void) {
+    TV121Push p = {0};
+    uint64_t ns;
+    assert(!tv121Reserve(&p,true,true,10));
+    p.offered = true;
+    assert(!tv121Reserve(&p,true,false,11));
+    assert(!tv121Reserve(&p,false,true,12));
+    p.last = UINT32_MAX - 1;
+    for (unsigned i = 0; i < 3; ++i)
+        assert(tv121Reserve(&p,true,i == 0,20 + i));
+    assert(p.pending == 3 && p.last == 1);
+    for (unsigned i = 0; i < 20000; ++i) {
+        assert(!tv121Reserve(&p,true,false,i + 23));
+        assert(!tv121Release(&p,p.last,i + 23,&ns));
+        assert(p.pending == 3);
+    }
+    assert(tv121Release(&p,UINT32_MAX,50000,&ns) && ns == 49980);
+    assert(p.resumedNs == 50000 && !tv121Release(&p,UINT32_MAX,50001,&ns));
+    assert(tv121Release(&p,0,50002,&ns) && tv121Release(&p,1,50003,&ns));
+    assert(!p.pending && p.running && tv121Reserve(&p,true,false,50004));
+    tv121Stop(&p);
+    assert(!tv121Release(&p,2,50005,&ns) && !p.running);
+    assert(tv121Reserve(&p,true,true,50006) && p.last == 3);
+    assert(!tv121Release(&p,2,50007,&ns));
+    assert(!tv121Reserve(&p,false,false,50008) && !p.running);
+    puts("TVP1 PASS: cap, 20000 blocked offers, ACK order, wrap, reset, opt-out");
+}
+
 int main(void) {
+    testPush();
     TV115Window w;
     memset(&w, 0, sizeof(w));
     tv115Record(&w, true, true, true);

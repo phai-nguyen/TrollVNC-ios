@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
+#include "TV121Push.h"
 
 // Private opt-in pseudo-encoding. A tagged update is exactly [TVW2, Open H.264].
 // The first rectangle has no body. Its first 8 bytes are two network-order u32s.
@@ -23,6 +24,10 @@ typedef struct {
     bool tagged, carried;
     bool sourceOffered; // input thread and updateMutex
     bool sourceTagged;  // current output only
+    TV121Push push;    // updateMutex only
+    bool pushing;      // immutable send snapshot until the next consume
+    unsigned depth;
+    uint64_t resumedNs;
 } TV115Window;
 
 static inline void tv115Record(TV115Window *w, bool full, bool incremental, bool regionEmpty) {
@@ -65,7 +70,7 @@ static inline bool tv115Prefix(const TV115Window *w, const void *source, size_t 
     out[3] = 2;
     tv115BE32(out + 4, w->active.id);
     tv115BE32(out + 8, *serviceUs);
-    tv115BE32(out + 12, w->sourceTagged ? TV119_SOURCE_TAG : TV115_TAG);
+    tv115BE32(out + 12, w->pushing ? TV121_PUSH_TAG : (w->sourceTagged ? TV119_SOURCE_TAG : TV115_TAG));
     return true;
 }
 
