@@ -227,3 +227,4 @@
 "Adaptive bitrate" = "自适应码率";
 "Faster downscaling" = "快速缩小";
 "Limit bitrate peaks" = "限制峰值码率";
+"Metal at half scale" = "半分辨率使用 Metal";

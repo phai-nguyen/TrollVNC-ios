@@ -350,6 +350,18 @@
 			<key>defaults</key>
 			<string>com.82flex.trollvnc</string>
 			<key>key</key>
+			<string>H264MetalHalf</string>
+			<key>label</key>
+			<string>Metal at half scale</string>
+			<key>default</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>defaults</key>
+			<string>com.82flex.trollvnc</string>
+			<key>key</key>
 			<string>H264LimitBursts</string>
 			<key>label</key>
 			<string>Limit bitrate peaks</string>

@@ -95,7 +95,7 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, 
         OSStatus result = VTSessionSetProperty(state->encoder, kVTCompressionPropertyKey_DataRateLimits,
                                                (__bridge CFArrayRef)limits);
         state->limitAccepted = result == noErr;
-        TVLog(@"V10.21 RFB50 phase=rateLimit bytes=125000 seconds=0.25 status=%d", (int)result);
+        TVLog(@"V10.22 RFB50 phase=rateLimit bytes=125000 seconds=0.25 status=%d", (int)result);
     }
     if (code == noErr) code = VTCompressionSessionPrepareToEncodeFrames(state->encoder);
     if (code != noErr) {
@@ -126,7 +126,7 @@ static bool tv106CopyPixels(TV106Encoder *state, const char *bgra, int stride) {
     return true;
 }
 
-static NSData *tv106Encode(TV106Encoder *state, const char *bgra, int stride, int width, int height,
+static NSData *tv106Encode(TV106Encoder *state, CVPixelBufferRef direct, const char *bgra, int stride, int width, int height,
                            int fps, bool limitBursts, bool refresh, bool adaptive, uint64_t waitNs,
                            BOOL *reset, TV106EncodeTiming *timing) {
     if (width <= 0 || height <= 0 || width > 4096 || height > 4096 ||
@@ -135,8 +135,8 @@ static NSData *tv106Encode(TV106Encoder *state, const char *bgra, int stride, in
     if ((!state->encoder || state->width != width || state->height != height) &&
         !tv106Configure(state, width, height, fps, limitBursts)) return nil;
     const uint64_t copyStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    if (!tv106CopyPixels(state, bgra, stride)) return nil;
-    timing->copyNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - copyStart;
+    if (!direct && !tv106CopyPixels(state, bgra, stride)) return nil;
+    timing->copyNs = direct ? 0 : clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - copyStart;
 
     const int normal = tv114KeySeconds(fps, gH264LowDelay);
     BOOL key = tv120KeyDue(state->rate, start, state->lastKeyNs, normal,
@@ -148,7 +148,7 @@ static NSData *tv106Encode(TV106Encoder *state, const char *bgra, int stride, in
     VTEncodeInfoFlags info = 0;
     NSDictionary *force = key ? @{(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES} : nil;
     const uint64_t vtStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    OSStatus code = VTCompressionSessionEncodeFrameWithOutputHandler(state->encoder, state->pixel,
+    OSStatus code = VTCompressionSessionEncodeFrameWithOutputHandler(state->encoder, direct ?: state->pixel,
         CMTimeMake((int64_t)(start / 1000), 1000000), kCMTimeInvalid,
         (__bridge CFDictionaryRef)force, &info,
         ^(OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {

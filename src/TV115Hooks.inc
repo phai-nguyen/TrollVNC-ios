@@ -73,7 +73,13 @@ int tv121Feedback(rfbClientPtr cl, const uint8_t body[11]) {
     uint64_t elapsed = 0;
     if (!tv121Release(&w->push, seq, tv115Now(), &elapsed)) return 0;
     tv121OnFeedback(cl, seq, elapsed, tv121Read32(body + 7), w->push.pending, body[2] != 0);
-    return body[2] ? 2 : 1;
+    // After an extra frame, drain below the normal limit before waking
+    // the sender. Keep an explicit refresh even if that ACK is deferred.
+    w->push.refreshDue |= body[2] != 0;
+    if (w->push.pending >= TV121MaxPending) return 0;
+    const int result = w->push.refreshDue ? 2 : 1;
+    w->push.refreshDue = false;
+    return result;
 }
 
 // Raw fallback BEFORE writing the first H.264 byte must end the subscription.

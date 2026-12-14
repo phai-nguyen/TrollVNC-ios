@@ -31,7 +31,46 @@ static void testPush(void) {
     puts("TVP1 PASS: cap, 20000 blocked offers, ACK order, wrap, reset, opt-out");
 }
 
+static void testStall(void) {
+    TV121Push p = {0};
+    uint64_t age;
+    p.offered = true;
+    p.last = UINT32_MAX-2;
+    for (unsigned i=0;i<3;++i) assert(tv121Reserve(&p,true,i==0,1+i*30000000ULL));
+    assert(!tv122Grant(&p,80000001,0));
+    assert(!tv122Grant(&p,90000001,1));
+    assert(!tv122Grant(&p,90000001,-1));
+    assert(!tv122Grant(&p,350000002,0));
+    assert(tv122Grant(&p,90000001,0));
+    assert(!tv122Grant(&p,90000001,0));
+    TV121Push raced = p;
+    assert(tv121Release(&raced,UINT32_MAX-1,90000002,&age) && !raced.extra);
+    assert(tv121Reserve(&raced,true,false,90000003));
+    assert(!tv121Reserve(&raced,true,false,90000004));
+    assert(tv121Reserve(&p,true,false,90000002) && p.pending==4 && p.last==1);
+    for (int i=0;i<20000;i++) {
+        assert(!tv122Grant(&p,90000003+i,0));
+        assert(!tv121Reserve(&p,true,false,90000003+i));
+    }
+    for (unsigned i=0;i<4;i++) {
+        const uint32_t seq = (uint32_t)(UINT32_MAX-1+i);
+        assert(tv121Release(&p,seq,200000000+i,&age));
+        assert(!tv121Release(&p,seq,200000001+i,&age));
+        assert(!tv122Grant(&p,210000000,0));
+        assert(p.pending==3-i);
+    }
+    assert(!p.draining && p.resumedNs==200000001);
+    for (int i=0;i<3;i++) assert(tv121Reserve(&p,true,false,280000000+i));
+    assert(!tv122Grant(&p,400000000,0));
+    assert(tv122Grant(&p,600000000,0));
+    tv121Stop(&p);
+    assert(!p.extra && !p.draining && !p.refreshDue && !tv122Grant(&p,700000000,0));
+    assert(!tv121Reserve(&p,true,false,700000000));
+    puts("TVP1 PASS: one extra, 20000 blocked, time and TCP guards, cooldown, racing ACK, wrap and reset");
+}
+
 int main(void) {
+    testStall();
     testPush();
     TV115Window w;
     memset(&w, 0, sizeof(w));

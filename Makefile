@@ -1,4 +1,4 @@
-export PACKAGE_VERSION := 3.2-285
+export PACKAGE_VERSION := 3.2-286
 export THEOS_PACKAGE_SCHEME
 
 ifeq ($(THEOS_DEVICE_SIMULATOR),1)
@@ -74,6 +74,8 @@ trollvncserver_LIBRARIES += sasl2
 trollvncserver_LIBRARIES += ssl
 ifneq ($(TV106_VNCSERVER_ARCHIVE),)
 trollvncserver_CFLAGS += -DTV106_RFB_H264=1
+trollvncserver_FILES += src/TV122Metal.mm
+trollvncserver_FRAMEWORKS += Metal
 trollvncserver_LDFLAGS += $(TV106_VNCSERVER_ARCHIVE)
 else
 trollvncserver_LIBRARIES += vncserver

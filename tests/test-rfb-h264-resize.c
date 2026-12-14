@@ -26,11 +26,12 @@ static void tv119OnMarker(rfbClientPtr cl, uint32_t value) {
 static unsigned acknowledgments, refreshes;
 static void tv121OnFeedback(rfbClientPtr cl, uint32_t seq, uint64_t ns, uint32_t holdUs,
                             unsigned pending, bool refresh) {
-    assert(cl && seq && ns && holdUs == 0x010203u && pending < 3);
+    assert(cl && seq && ns && holdUs == 0x010203u && pending < TV122Slots);
     ++acknowledgments;
     if (refresh) ++refreshes;
 }
 #include "../src/TV115Hooks.inc"
+#include "../src/TV122Wake.inc"
 
 void tv111SetH264Selected(rfbClientPtr client, rfbBool selected) {
     (void)client;
@@ -170,15 +171,28 @@ static void testSubscription(rfbClientPtr c, int fd, char *landscape) {
         assert(!!sraRgnEmpty(c->requestedRegion) == (i == 2));
     }
     assert(frames == before + 3);
+    // A delayed return path alone can grant one extra send, and only
+    // after the stack has drained. Model time without sleeping.
+    tick+=120000000;
+    assert(!tv122Wake(c,&window,tick,100));
+    assert(sraRgnEmpty(c->requestedRegion));
+    assert(tv122Wake(c,&window,tick,0));
+    assert(!tv122Wake(c,&window,tick,0));
+    rfbMarkRectAsModified(c->screen,0,0,48,80);
+    assert(rfbSendFramebufferUpdate(c,c->modifiedRegion));
+    assert(window.pushing && window.depth == 4 && sraRgnEmpty(c->requestedRegion));
+    assert(!tv122Wake(c,&window,tick+100000000,0));
+    ack[3] = 1; // request a key frame while still at the old limit
     input(c,fd,ack,sizeof(ack));
     input(c,fd,ack,sizeof(ack));
-    assert(acknowledgments == 1 && !sraRgnEmpty(c->requestedRegion));
-    assert(rfbSendFramebufferUpdate(c,c->modifiedRegion) && frames == before + 3);
-    ack[7] = 2;
-    ack[3] = 1;
+    assert(acknowledgments==1 && sraRgnEmpty(c->requestedRegion));
+    ack[3]=0;
+    ack[7]=2;
     input(c,fd,ack,sizeof(ack));
+    input(c,fd,ack,sizeof(ack));
+    assert(acknowledgments == 2 && !sraRgnEmpty(c->requestedRegion));
     assert(refreshes == 1 && !sraRgnEmpty(c->modifiedRegion));
-    assert(rfbSendFramebufferUpdate(c,c->modifiedRegion) && frames == before + 4);
+    assert(rfbSendFramebufferUpdate(c,c->modifiedRegion) && frames == before + 5);
     rfbNewFramebuffer(c->screen,landscape,80,48,8,3,4);
     assert(rfbSendFramebufferUpdate(c,c->modifiedRegion));
     uint8_t size[16];
@@ -189,12 +203,12 @@ static void testSubscription(rfbClientPtr c, int fd, char *landscape) {
     assert(!window.push.running && sraRgnEmpty(c->requestedRegion) && refreshes == 1);
     input(c,fd,rotated,sizeof(rotated));
     assert(rfbSendFramebufferUpdate(c,c->modifiedRegion));
-    assert(window.pushing && window.active.id == 5 && window.depth == 1);
+    assert(window.pushing && window.active.id == 6 && window.depth == 1);
     canPipeline = false;
     rfbMarkRectAsModified(c->screen,0,0,80,48);
     assert(rfbSendFramebufferUpdate(c,c->modifiedRegion));
     assert(!window.push.running && !window.tagged && sraRgnEmpty(c->requestedRegion));
-    puts("TVP1 RFB PASS: one request, three frames, duplicate ACK, idle, refresh, resize, old ACK, multi-viewer");
+    puts("TVP1 RFB PASS: 3+1 cap, drained TCP, duplicate ACK, deferred refresh, resize, old ACK, multi-viewer");
 }
 
 int main(void) {

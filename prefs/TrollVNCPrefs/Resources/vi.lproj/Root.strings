@@ -112,3 +112,4 @@
 "Adaptive bitrate" = "Tự điều chỉnh bitrate";
 "Faster downscaling" = "Thu nhỏ nhanh";
 "Limit bitrate peaks" = "Giới hạn đỉnh dữ liệu";
+"Metal at half scale" = "Dùng Metal ở tỷ lệ 0,5";

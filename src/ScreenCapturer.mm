@@ -43,6 +43,10 @@ void CARenderServerRenderDisplay(kern_return_t a, CFStringRef b, IOSurfaceRef su
 }
 #endif
 
+#if defined(TV106_RFB_H264)
+extern bool tv122DirectCapture(void);
+#endif
+
 @implementation ScreenCapturer {
     NSDictionary *mRenderProperties;
     IOSurfaceRef mScreenSurface;
@@ -195,6 +199,17 @@ static CFIndex sDirtyFrameCount = 0;
     // Fast ~20ms, sRGB, while the image is GOOD. Recommended.
 #if defined(TV106_RFB_H264)
     const uint64_t renderStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#endif
+#if defined(TV106_RFB_H264)
+    // Both surfaces use identical BGRA and sRGB properties. The single
+    // viewer Metal path finishes reading before this surface is reused.
+    if (tv122DirectCapture()) {
+        CARenderServerRenderDisplay(0, CFSTR("LCD"), dstSurface, 0, 0);
+        _lastRenderNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - renderStart;
+        _lastTransferNs = 0;
+        sDirtyFrameCount = dirtyFrameCount;
+        return YES;
+    }
 #endif
     CARenderServerRenderDisplay(0 /* Main Display */, CFSTR("LCD"), srcSurface, 0, 0);
 #if defined(TV106_RFB_H264)

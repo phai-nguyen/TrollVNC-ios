@@ -166,6 +166,12 @@ jobs:
         with:
           xcode-version: "16.4"
 
+      - name: Compile the embedded Metal kernel for iOS
+        run: |
+          sed -e '1s/^R"MSL(//' -e '$d' src/TV122Half.inc > "$RUNNER_TEMP/TV122Half.metal"
+          xcrun --sdk iphoneos metal -std=ios-metal2.2 -c "$RUNNER_TEMP/TV122Half.metal" -o "$RUNNER_TEMP/TV122Half.air"
+          test -s "$RUNNER_TEMP/TV122Half.air"
+
       - name: Verify Xcode and clang
         run: |
           {
