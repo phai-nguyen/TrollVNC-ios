@@ -13,11 +13,12 @@ typedef struct {
     unsigned frames;
     uint64_t lastKeyNs;
     bool limitAccepted;
+    int keyCeiling;
     TV117Rate rate;
     uint64_t renderStart, transferStart, wrapStart, unchangedStart;
     uint64_t publishStart, delayedStart, replacedStart, windowEarly;
     uint64_t sourceStart, scaleStart, fastStart, boxStart, windowMaxWrite, windowReturnFrame;
-    unsigned encodeStartCount, windowLarge;
+    unsigned encodeStartCount, windowLarge, windowPostponed;
     size_t windowLargestIDR;
     uint64_t captureWorkStart, publishWaitStart, windowDefer, windowSendLock;
     uint64_t deferNs, sendLockNs;
@@ -30,7 +31,7 @@ typedef struct {
 
 typedef struct {
     uint64_t totalNs, copyNs, vtNs, packNs;
-    BOOL idr;
+    BOOL idr, postponed;
 } TV106EncodeTiming;
 
 static void tv106ResetEncoder(TV106Encoder *state) {
@@ -45,12 +46,13 @@ static void tv106ResetEncoder(TV106Encoder *state) {
     state->frames = 0;
     state->lastKeyNs = 0;
     state->limitAccepted = false;
+    state->keyCeiling = 0;
     state->rate = {};
     state->renderStart = state->transferStart = state->wrapStart = state->unchangedStart = 0;
     state->publishStart = state->delayedStart = state->replacedStart = state->windowEarly = 0;
     state->sourceStart = state->scaleStart = state->fastStart = state->boxStart = 0;
     state->windowMaxWrite = state->windowReturnFrame = 0;
-    state->encodeStartCount = state->windowLarge = 0;
+    state->encodeStartCount = state->windowLarge = state->windowPostponed = 0;
     state->windowLargestIDR = 0;
     state->captureWorkStart = state->publishWaitStart = 0;
     state->windowDefer = state->windowSendLock = 0;
@@ -72,7 +74,10 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, 
                             &state->pixel) != kCVReturnSuccess) return false;
     OSStatus code = VTCompressionSessionCreate(kCFAllocatorDefault, evenWidth, evenHeight,
         kCMVideoCodecType_H264, NULL, NULL, NULL, NULL, NULL, &state->encoder);
-    const int keySeconds = tv114KeySeconds(fps, gH264LowDelay);
+    // Negotiation may complete after frame one. The force policy below
+    // still uses the original interval until a tagged request is active.
+    const int keySeconds = tv120KeySeconds(tv114KeySeconds(fps, gH264LowDelay), gH264AdaptiveBitrate);
+    state->keyCeiling = keySeconds;
     NSDictionary *settings = @{
         (__bridge NSString *)kVTCompressionPropertyKey_RealTime: @YES,
         (__bridge NSString *)kVTCompressionPropertyKey_AllowFrameReordering: @NO,
@@ -90,7 +95,7 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, 
         OSStatus result = VTSessionSetProperty(state->encoder, kVTCompressionPropertyKey_DataRateLimits,
                                                (__bridge CFArrayRef)limits);
         state->limitAccepted = result == noErr;
-        TVLog(@"V10.19 RFB50 phase=rateLimit bytes=125000 seconds=0.25 status=%d", (int)result);
+        TVLog(@"V10.20 RFB50 phase=rateLimit bytes=125000 seconds=0.25 status=%d", (int)result);
     }
     if (code == noErr) code = VTCompressionSessionPrepareToEncodeFrames(state->encoder);
     if (code != noErr) {
@@ -122,7 +127,8 @@ static bool tv106CopyPixels(TV106Encoder *state, const char *bgra, int stride) {
 }
 
 static NSData *tv106Encode(TV106Encoder *state, const char *bgra, int stride, int width, int height,
-                           int fps, bool limitBursts, bool refresh, BOOL *reset, TV106EncodeTiming *timing) {
+                           int fps, bool limitBursts, bool refresh, bool adaptive, uint64_t waitNs,
+                           BOOL *reset, TV106EncodeTiming *timing) {
     if (width <= 0 || height <= 0 || width > 4096 || height > 4096 ||
         (size_t)width * height > 3000000) return nil;
     uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -132,7 +138,10 @@ static NSData *tv106Encode(TV106Encoder *state, const char *bgra, int stride, in
     if (!tv106CopyPixels(state, bgra, stride)) return nil;
     timing->copyNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - copyStart;
 
-    BOOL key = tv114NeedKey(start, state->lastKeyNs, tv114KeySeconds(fps, gH264LowDelay), refresh);
+    const int normal = tv114KeySeconds(fps, gH264LowDelay);
+    BOOL key = tv120KeyDue(state->rate, start, state->lastKeyNs, normal,
+                           adaptive && state->keyCeiling > normal, refresh, waitNs / 1000000ULL);
+    timing->postponed = !key && tv114NeedKey(start, state->lastKeyNs, normal, refresh);
     __block NSData *bytes = nil;
     __block BOOL idr = NO;
     __block uint64_t packNs = 0;

@@ -4,7 +4,61 @@
 #include <cstdio>
 #include <type_traits>
 
+// The old policy ignored a long return after a large write if the
+// overall gap exceeded 600 ms. A severe, bounded signal gets one small
+// step. Keep the ordinary two-strike rule and avoid duplicate penalties.
+static void testBursts() {
+    TV117Rate rate{};
+    auto observe = [&](uint64_t ms, size_t size, uint64_t write, uint64_t wait) {
+        return tv117Observe(rate, true, ms, size, write, wait);
+    };
+    constexpr unsigned full = TV117FullRate;
+    assert(observe(1000,58590,1,0)==full);
+    assert(observe(1825,66542,1,814)==full-250000);
+    assert(observe(1970,10000,1,140)==full-250000);
+    assert(observe(2300,231411,101,1)==full-250000); // guard period
+    assert(observe(2670,5000,1,355)==full-250000); // no double penalty
+    rate={};
+    assert(observe(1000,231411,354,0)==full-250000);
+    assert(observe(1400,4000,1,350)==full-250000);
+    assert(observe(2000,220387,53,0)==full-250000);
+    assert(observe(2300,6000,1,267)==full-250000);
+    rate={};
+    assert(observe(1000,5882,1,0)==full);
+    assert(observe(1350,9000,1,330)==full); // small payload
+    assert(observe(1370,60000,1,0)==full);
+    assert(observe(4370,70000,1,340)==full); // long idle
+    assert(observe(5500,6000,1,1100)==full); // unbounded pause
+    assert(observe(5510,49152,1,0)==full);
+    assert(observe(5800,49153,1,260)==full);
+    assert(observe(6060,60000,1,250)==full-250000);
+    assert(tv117Observe(rate,false,6500,80000,350,350)==full);
+    assert(!rate.busyMs);
+    for (unsigned i=0; i<100; ++i) observe(7000+600*i,80000,120,20);
+    assert(rate.bps==TV117Floor);
+    for (unsigned i=0; i<750; ++i) observe(67000+i*20,5000,1,2);
+    assert(rate.bps==TV117FullRate);
+
+    // Busy video can postpone a periodic key. Immediate full updates,
+    // first frame, explicit opt-out and the hard ceiling always win.
+    constexpr uint64_t sec=1000000000ULL;
+    rate={};
+    observe(4800,58590,2,0);
+    assert(tv120KeySeconds(4,true)==8);
+    assert(tv120KeySeconds(4,false)==4 && tv120KeySeconds(2,true)==2);
+    assert(tv120KeyDue(rate,5*sec,0,4,true,false,0));
+    assert(tv120KeyDue(rate,5*sec,sec,4,true,true,0));
+    assert(tv120KeyDue(rate,5*sec,sec,4,false,false,0));
+    assert(tv120KeyDue(rate,5*sec,sec,2,true,false,0));
+    assert(!tv120KeyDue(rate,5*sec,sec,4,true,false,0));
+    assert(tv120KeyDue(rate,6*sec,sec,4,true,false,0));
+    assert(!tv120KeyDue(rate,6*sec,sec,4,true,false,814));
+    assert(tv120KeyDue(rate,9*sec,sec,4,true,false,814));
+    assert(!tv120KeyDue(rate,2*sec,sec,4,true,false,0));
+}
+
 int main() {
+    testBursts();
     static_assert(std::is_trivial<TV117Rate>::value, "allocated inside a zero-filled client");
     TV117Rate s = {};
     uint64_t now = 1000;

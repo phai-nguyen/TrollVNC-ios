@@ -330,7 +330,7 @@
 			<key>label</key>
 			<string>H.264 · 60 FPS</string>
 			<key>footerText</key>
-			<string>At 60 FPS with reduced send delay and one compatible Receiver, adaptive bitrate lowers the target from 3 to as little as 1.5 Mbps during repeated stalls. Text may look softer. Turn it off for a fixed 3 Mbps target.</string>
+			<string>At 60 FPS with reduced send delay and one compatible Receiver, severe or repeated stalls can lower the target from 3 to 1.5 Mbps. Busy video may delay periodic keyframes up to an 8 second interval. Text may soften. Turn off for 3 Mbps and 4 seconds.</string>
 		</dict>
 		<dict>
 			<key>cell</key>
