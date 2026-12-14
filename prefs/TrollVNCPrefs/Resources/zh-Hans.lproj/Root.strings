@@ -228,3 +228,12 @@
 "Faster downscaling" = "快速缩小";
 "Limit bitrate peaks" = "限制峰值码率";
 "Metal at half scale" = "半分辨率使用 Metal";
+"Native H.264" = "原始分辨率 H.264";
+"Encoding mode" = "编码模式";
+"A · Standard" = "A · 标准";
+"B · Direct" = "B · 直通";
+"C · Apple" = "C · Apple";
+"A · Standard (V10.22)" = "A · 标准 (V10.22)";
+"B · Direct via Metal" = "B · Metal 原始帧";
+"C · Metal + Apple low latency" = "C · Metal + Apple 低延迟";
+"Use scale 1.00, 60 FPS, reduced H.264 send delay and one H.264 Receiver. B sends the Metal buffer to the encoder. C also requests Apple low latency. Apply and reconnect after changing modes. Unsupported paths fall back automatically." = "请选择原始比例 1.00、60 FPS，开启降低 H.264 发送延迟并只连接一台 H.264 接收端。B 直接编码 Metal 原始帧，C 同时请求 Apple 低延迟模式。更改后请应用并重新连接。不支持时自动回退。";

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #import <VideoToolbox/VideoToolbox.h>
+#import <VideoToolbox/VTVideoEncoderList.h>
+#include "TV123Native.h"
 #import <CoreVideo/CoreVideo.h>
 #include "TV117Rate.h"
 #import "../app/TrollVNC/TrollVNC/TV101OpenH264.h"
@@ -12,7 +14,8 @@ typedef struct {
     int width, height;
     unsigned frames;
     uint64_t lastKeyNs;
-    bool limitAccepted;
+    bool limitAccepted, appleLL;
+    TV123Times encodeTimes;
     int keyCeiling;
     TV117Rate rate;
     uint64_t renderStart, transferStart, wrapStart, unchangedStart;
@@ -46,6 +49,8 @@ static void tv106ResetEncoder(TV106Encoder *state) {
     state->frames = 0;
     state->lastKeyNs = 0;
     state->limitAccepted = false;
+    state->appleLL = false;
+    state->encodeTimes = {};
     state->keyCeiling = 0;
     state->rate = {};
     state->renderStart = state->transferStart = state->wrapStart = state->unchangedStart = 0;
@@ -63,31 +68,72 @@ static void tv106ResetEncoder(TV106Encoder *state) {
     state->windowLargestAU = state->windowRequests = state->windowIDRs = 0;
 }
 
-static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, bool limitBursts) {
+// iOS 15 can omit the hardware flag. Only report a hardware value when
+// the actual session ID matches an entry with an explicit boolean.
+static void tv123LogEncoder(VTCompressionSessionRef session, bool appleLL) {
+    CFTypeRef actual = NULL;
+    const OSStatus status = VTSessionCopyProperty(session,kVTCompressionPropertyKey_EncoderID,NULL,&actual);
+    CFArrayRef entries = NULL;
+    const char *hw = "unknown";
+    if (status == noErr && actual && VTCopyVideoEncoderList(NULL,&entries)==noErr && entries) {
+        for (NSDictionary *item in (__bridge NSArray *)entries) {
+            id name = item[(__bridge NSString *)kVTVideoEncoderList_EncoderID];
+            id flag = item[(__bridge NSString *)kVTVideoEncoderList_IsHardwareAccelerated];
+            if ([name isEqual:(__bridge id)actual] && flag &&
+                CFGetTypeID((__bridge CFTypeRef)flag)==CFBooleanGetTypeID()) {
+                hw = CFEqual((__bridge CFTypeRef)flag,kCFBooleanTrue) ? "yes" : "no";
+                break;
+            }
+        }
+    }
+    TVLog(@"V10.23 RFB50 phase=encoderID appleLL=%d status=%d id=%@ hardware=%s",
+          (int)appleLL,(int)status,actual ? (__bridge id)actual : @"unknown",hw);
+    if (entries) CFRelease(entries);
+    if (actual) CFRelease(actual);
+}
+
+static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, bool limitBursts, bool appleLL) {
     tv106ResetEncoder(state);
-    // Pad up to the next even pixel for the encoder. RFB keeps the original dimensions.
-    int evenWidth = (width + 1) & ~1;
-    int evenHeight = (height + 1) & ~1;
-    NSDictionary *attrs = @{(__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{}};
-    if (CVPixelBufferCreate(kCFAllocatorDefault, evenWidth, evenHeight,
-                            kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)attrs,
-                            &state->pixel) != kCVReturnSuccess) return false;
+    // RFB keeps its original dimensions. A direct surface already has even edges.
+    const int evenWidth = (width + 1) & ~1, evenHeight = (height + 1) & ~1;
+    NSDictionary *spec = nil;
+    if (appleLL) {
+        if (@available(iOS 14.5, *)) {
+            spec = @{(__bridge NSString *)kVTVideoEncoderSpecification_EnableLowLatencyRateControl:@YES};
+        } else {
+            return false;
+        }
+        CFStringRef candidate = NULL;
+        const OSStatus probe = VTCopySupportedPropertyDictionaryForEncoder(evenWidth,evenHeight,
+            kCMVideoCodecType_H264,(__bridge CFDictionaryRef)spec,&candidate,NULL);
+        TVLog(@"V10.23 RFB50 phase=appleProbe size=%dx%d status=%d id=%@",
+            evenWidth,evenHeight,(int)probe,candidate ? (__bridge NSString *)candidate : @"unknown");
+        if (candidate) CFRelease(candidate);
+        // Some systems omit capability information. Creation and IDR decide.
+    }
     OSStatus code = VTCompressionSessionCreate(kCFAllocatorDefault, evenWidth, evenHeight,
-        kCMVideoCodecType_H264, NULL, NULL, NULL, NULL, NULL, &state->encoder);
+        kCMVideoCodecType_H264, (__bridge CFDictionaryRef)spec, NULL, NULL, NULL, NULL, &state->encoder);
+    const OSStatus createStatus = code;
     // Negotiation may complete after frame one. The force policy below
     // still uses the original interval until a tagged request is active.
     const int keySeconds = tv120KeySeconds(tv114KeySeconds(fps, gH264LowDelay), gH264AdaptiveBitrate);
     state->keyCeiling = keySeconds;
-    NSDictionary *settings = @{
+    NSMutableDictionary *settings = [@{
         (__bridge NSString *)kVTCompressionPropertyKey_RealTime: @YES,
         (__bridge NSString *)kVTCompressionPropertyKey_AllowFrameReordering: @NO,
-        (__bridge NSString *)kVTCompressionPropertyKey_ProfileLevel: (__bridge NSString *)kVTProfileLevel_H264_Baseline_AutoLevel,
         (__bridge NSString *)kVTCompressionPropertyKey_ExpectedFrameRate: @(fps),
-        (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameInterval: @(fps * keySeconds),
-        (__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: @(keySeconds),
         (__bridge NSString *)kVTCompressionPropertyKey_AverageBitRate: @(TV117FullRate)
-    };
+    } mutableCopy];
+    // Apple low-latency rate control selects its own profile/level and GOP.
+    // The application still requests a real IDR on reset and periodic refresh.
+    if (!appleLL) {
+        settings[(__bridge NSString *)kVTCompressionPropertyKey_ProfileLevel] =
+            (__bridge NSString *)kVTProfileLevel_H264_Baseline_AutoLevel;
+        settings[(__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameInterval] = @(fps * keySeconds);
+        settings[(__bridge NSString *)kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration] = @(keySeconds);
+    }
     if (code == noErr) code = VTSessionSetProperties(state->encoder, (__bridge CFDictionaryRef)settings);
+    const OSStatus settingsStatus = code;
     // Optional, in bytes per decode-time interval. Independent of the adaptive mean.
     // A rejected hint must never disable the baseline encoder.
     if (code == noErr && limitBursts) {
@@ -95,14 +141,17 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, 
         OSStatus result = VTSessionSetProperty(state->encoder, kVTCompressionPropertyKey_DataRateLimits,
                                                (__bridge CFArrayRef)limits);
         state->limitAccepted = result == noErr;
-        TVLog(@"V10.22 RFB50 phase=rateLimit bytes=125000 seconds=0.25 status=%d", (int)result);
+        TVLog(@"V10.23 RFB50 phase=rateLimit bytes=125000 seconds=0.25 status=%d", (int)result);
     }
     if (code == noErr) code = VTCompressionSessionPrepareToEncodeFrames(state->encoder);
+    TVLog(@"V10.23 RFB50 phase=encoderCreate requested=%d appleLL=%d size=%dx%d create=%d settingsOrEarlier=%d final=%d",
+        gNativeMode,(int)appleLL,evenWidth,evenHeight,(int)createStatus,(int)settingsStatus,(int)code);
     if (code != noErr) {
         // The caller can retry with a fresh unrestricted session if preparation failed.
         if (!state->limitAccepted) tv106ResetEncoder(state);
         return false;
     }
+    state->appleLL = appleLL;
     state->width = width;
     state->height = height;
     state->rate.bps = TV117FullRate;
@@ -111,11 +160,22 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, 
 
 static bool tv106CopyPixels(TV106Encoder *state, const char *bgra, int stride) {
     int width = state->width, height = state->height;
-    if (!bgra || stride < width * 4 || CVPixelBufferLockBaseAddress(state->pixel, 0) != kCVReturnSuccess)
-        return false;
+    if (!bgra || stride < width * 4) return false;
+    // Do not reserve another 11 MB surface on the full-scale direct path.
+    if (!state->pixel) {
+        NSDictionary *attrs = @{(__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{}};
+        if (CVPixelBufferCreate(kCFAllocatorDefault,(width+1)&~1,(height+1)&~1,
+            kCVPixelFormatType_32BGRA,(__bridge CFDictionaryRef)attrs,&state->pixel)!=kCVReturnSuccess)
+            return false;
+    }
+    if (CVPixelBufferLockBaseAddress(state->pixel,0)!=kCVReturnSuccess) return false;
     auto *dst = (uint8_t *)CVPixelBufferGetBaseAddress(state->pixel);
     size_t row = CVPixelBufferGetBytesPerRow(state->pixel);
     size_t content = (size_t)width * 4;
+    if (!dst || row < content + (width & 1 ? 4 : 0)) {
+        CVPixelBufferUnlockBaseAddress(state->pixel,0);
+        return false;
+    }
     for (int y = 0; y < height; ++y) {
         memcpy(dst + y * row, bgra + (size_t)y * stride, content);
         if (width & 1) memcpy(dst + y * row + content, dst + y * row + content - 4, 4);
@@ -127,13 +187,13 @@ static bool tv106CopyPixels(TV106Encoder *state, const char *bgra, int stride) {
 }
 
 static NSData *tv106Encode(TV106Encoder *state, CVPixelBufferRef direct, const char *bgra, int stride, int width, int height,
-                           int fps, bool limitBursts, bool refresh, bool adaptive, uint64_t waitNs,
+                           int fps, bool limitBursts, bool refresh, bool adaptive, uint64_t waitNs, bool appleLL,
                            BOOL *reset, TV106EncodeTiming *timing) {
     if (width <= 0 || height <= 0 || width > 4096 || height > 4096 ||
         (size_t)width * height > 3000000) return nil;
     uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    if ((!state->encoder || state->width != width || state->height != height) &&
-        !tv106Configure(state, width, height, fps, limitBursts)) return nil;
+    if ((!state->encoder || state->width != width || state->height != height || state->appleLL != appleLL) &&
+        !tv106Configure(state, width, height, fps, limitBursts, appleLL)) return nil;
     const uint64_t copyStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (!direct && !tv106CopyPixels(state, bgra, stride)) return nil;
     timing->copyNs = direct ? 0 : clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - copyStart;
@@ -145,6 +205,8 @@ static NSData *tv106Encode(TV106Encoder *state, CVPixelBufferRef direct, const c
     __block NSData *bytes = nil;
     __block BOOL idr = NO;
     __block uint64_t packNs = 0;
+    __block OSStatus outputStatus = 0;
+    __block unsigned outputFlags = 0;
     VTEncodeInfoFlags info = 0;
     NSDictionary *force = key ? @{(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES} : nil;
     const uint64_t vtStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -152,6 +214,8 @@ static NSData *tv106Encode(TV106Encoder *state, CVPixelBufferRef direct, const c
         CMTimeMake((int64_t)(start / 1000), 1000000), kCMTimeInvalid,
         (__bridge CFDictionaryRef)force, &info,
         ^(OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {
+            outputStatus = status;
+            outputFlags = (unsigned)flags;
             if (status == noErr && sample && !(flags & kVTEncodeInfo_FrameDropped)) {
                 const uint64_t packStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
                 BOOL frameIsIDR = NO;
@@ -169,7 +233,24 @@ static NSData *tv106Encode(TV106Encoder *state, CVPixelBufferRef direct, const c
     timing->vtNs = end - vtStart - packNs;
     timing->packNs = packNs;
     timing->idr = idr;
-    if (code != noErr || !bytes.length) return nil;
+    if (code != noErr || !bytes.length || (key && !idr)) {
+        TVLog(@"V10.23 RFB50 phase=encoderError appleLL=%d status=%d output=%d flags=%u key=%d idr=%d",
+              (int)appleLL,(int)code,(int)outputStatus,outputFlags,(int)key,(int)idr);
+        return nil;
+    }
+    if (*reset) {
+        tv123LogEncoder(state->encoder,appleLL);
+        // tv104AnnexB already verified SPS, PPS and an actual IDR.
+        size_t offset=0, n=0;
+        const uint8_t *nal=NULL;
+        while (tv101ReadNAL((const uint8_t *)bytes.bytes,bytes.length,&offset,&nal,&n)==1) {
+            if ((nal[0]&31)==7 && n>=4) {
+                TVLog(@"V10.23 RFB50 phase=firstIDR appleLL=%d direct=%d profileIDC=%u constraints=%u levelIDC=%u",
+                    (int)appleLL,(int)(direct!=NULL),(unsigned)nal[1],(unsigned)nal[2],(unsigned)nal[3]);
+                break;
+            }
+        }
+    }
     if (idr) state->lastKeyNs = start;
     state->frames++;
     return bytes;

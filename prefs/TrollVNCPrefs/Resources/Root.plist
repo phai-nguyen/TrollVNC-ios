@@ -381,6 +381,49 @@
 			<true/>
 		</dict>
 
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Native H.264</string>
+			<key>footerText</key>
+			<string>Use scale 1.00, 60 FPS, reduced H.264 send delay and one H.264 Receiver. B sends the Metal buffer to the encoder. C also requests Apple low latency. Apply and reconnect after changing modes. Unsupported paths fall back automatically.</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>defaults</key>
+			<string>com.82flex.trollvnc</string>
+			<key>key</key>
+			<string>H264NativeMode</string>
+			<key>label</key>
+			<string>Encoding mode</string>
+			<key>detail</key>
+			<string>TVNCListItemsController</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>shortTitles</key>
+			<array>
+				<string>A · Standard</string>
+				<string>B · Direct</string>
+				<string>C · Apple</string>
+			</array>
+			<key>validTitles</key>
+			<array>
+				<string>A · Standard (V10.22)</string>
+				<string>B · Direct via Metal</string>
+				<string>C · Metal + Apple low latency</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+			</array>
+			<key>staticTextMessage</key>
+			<string>Use scale 1.00, 60 FPS, reduced H.264 send delay and one H.264 Receiver. B sends the Metal buffer to the encoder. C also requests Apple low latency. Apply and reconnect after changing modes. Unsupported paths fall back automatically.</string>
+		</dict>
+
 		<!-- Sync Orientation -->
 		<dict>
 			<key>cell</key>

@@ -3,6 +3,7 @@
 #import <Metal/Metal.h>
 #import "TV122Metal.h"
 #import "TV122Geometry.h"
+#import "TV123Native.h"
 #import "Logging.h"
 
 static const char * const kHalfSource =
@@ -15,15 +16,17 @@ static id<MTLComputePipelineState> pipeline;
 static CVMetalTextureCacheRef cache;
 static CVPixelBufferPoolRef pool;
 static size_t poolWidth, poolHeight;
-static bool preparing, disabled, checked;
+static bool preparing, disabled;
+static int verifiedTransform = -1;
 
+bool tv123MetalDisabled(void) { return disabled; }
 bool tv122MetalReady(void) { return pipeline && !disabled; }
 
 static CVPixelBufferRef failMetal(const char *stage, NSInteger code) {
     // A background GPU denial, unsupported IOSurface or bad shader must
     // never stall an RFB session or cause repeated work on the main queue.
     disabled = true;
-    TVLog(@"V10.22 RFB50 phase=metal path=cpu stage=%s status=%ld",stage,(long)code);
+    TVLog(@"V10.23 RFB50 phase=metal path=cpu stage=%s status=%ld",stage,(long)code);
     if (pool) CVPixelBufferPoolRelease(pool);
     if (cache) CFRelease(cache);
     pool = NULL;
@@ -56,7 +59,7 @@ static void prepareMetal(void) {
                 device = d;
                 queue = commands;
                 pipeline = p;
-                TVLog(@"V10.22 RFB50 phase=metal stage=ready");
+                TVLog(@"V10.23 RFB50 phase=metal stage=ready");
             });
         }
     });
@@ -69,7 +72,7 @@ static bool preparePool(size_t w, size_t h) {
     if (pool) CVPixelBufferPoolRelease(pool);
     pool = NULL;
     CVMetalTextureCacheFlush(cache,0);
-    checked = false;
+    verifiedTransform = -1;
     poolWidth = w;
     poolHeight = h;
     NSDictionary *attrs = @{
@@ -91,9 +94,9 @@ static CVMetalTextureRef makeTexture(CVPixelBufferRef pixel, MTLTextureUsage usa
     return result == kCVReturnSuccess ? texture : NULL;
 }
 
-// Validate the real GPU result against the previous box filter at startup
-// and after a size change. Check every corner, edges and interior samples.
-static bool checkSamples(CVPixelBufferRef input, const uint8_t *dst, size_t w, size_t h, int q) {
+// Verify the actual BGRA output on every size, path or rotation change.
+// Include the final replicated row and column at native scale.
+static bool checkSamples(CVPixelBufferRef input, const uint8_t *dst, size_t w, size_t h, int q, bool full) {
     if (CVPixelBufferLockBaseAddress(input,kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess)
         return false;
     const size_t sw=CVPixelBufferGetWidth(input), sh=CVPixelBufferGetHeight(input);
@@ -102,6 +105,12 @@ static bool checkSamples(CVPixelBufferRef input, const uint8_t *dst, size_t w, s
     bool ok = base && row>=4*sw;
     for (size_t j=0; ok && j<=8; ++j) for (size_t i=0; ok && i<=8; ++i) {
         const size_t x=i*(w-1)/8, y=j*(h-1)/8;
+        if (full) {
+            size_t u,v;
+            tv123Source(sw,sh,q,x,y,u,v);
+            ok = memcmp(dst+4*(y*w+x),base+v*row+4*u,4)==0;
+            continue;
+        }
         const size_t a=tv116Pair(x,q&1?sh:sw,w), b=tv116Pair(y,q&1?sw:sh,h);
         const size_t u=q==1 ? b : q==2 ? sw-2-a : q==3 ? sw-2-b : a;
         const size_t v=q==1 ? sh-2-a : q==2 ? sh-2-b : q==3 ? a : b;
@@ -115,10 +124,12 @@ static bool checkSamples(CVPixelBufferRef input, const uint8_t *dst, size_t w, s
     return ok;
 }
 
-CVPixelBufferRef tv122MetalFrame(CVPixelBufferRef input, int q, size_t w, size_t h, void *mirror) {
-    if (disabled || !input || !mirror || !tv122HalfLayout(CVPixelBufferGetWidth(input),
-        CVPixelBufferGetHeight(input),w,h,q) || CVPixelBufferGetPixelFormatType(input)!=kCVPixelFormatType_32BGRA ||
+CVPixelBufferRef tv122MetalFrame(CVPixelBufferRef input, int q, size_t w, size_t h, void *mirror, bool full) {
+    if (disabled || !input || !mirror || CVPixelBufferGetPixelFormatType(input)!=kCVPixelFormatType_32BGRA ||
         !CVPixelBufferGetIOSurface(input)) return NULL;
+    const size_t sw=CVPixelBufferGetWidth(input), sh=CVPixelBufferGetHeight(input);
+    if (!(full ? tv123Layout(sw,sh,w,h,q) : tv122HalfLayout(sw,sh,w,h,q))) return NULL;
+    const int transform = q | (full ? 4 : 0);
     if (!pipeline) { prepareMetal(); return NULL; }
     @autoreleasepool {
         if (!preparePool(w,h)) return failMetal("pool",0);
@@ -135,7 +146,7 @@ CVPixelBufferRef tv122MetalFrame(CVPixelBufferRef input, int q, size_t w, size_t
         id<MTLCommandBuffer> cb = src && dst ? [queue commandBuffer] : nil;
         id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
         if (enc) {
-            uint32_t rotation = (uint32_t)q;
+            uint32_t rotation = (uint32_t)transform;
             [enc setComputePipelineState:pipeline];
             [enc setTexture:src atIndex:0];
             [enc setTexture:dst atIndex:1];
@@ -154,7 +165,7 @@ CVPixelBufferRef tv122MetalFrame(CVPixelBufferRef input, int q, size_t w, size_t
             return failMetal(enc ? "dispatch" : "texture",cb.error.code);
         }
         // RFB requires a tight CPU-readable image even if VideoToolbox
-        // rejects this same frame. Copy only at the smaller wire resolution.
+        // rejects this same frame. Never alias a surface reused by capture.
         result=CVPixelBufferLockBaseAddress(out,kCVPixelBufferLock_ReadOnly);
         const auto *ptr = result==kCVReturnSuccess ?
             static_cast<const uint8_t *>(CVPixelBufferGetBaseAddress(out)) : nullptr;
@@ -164,12 +175,15 @@ CVPixelBufferRef tv122MetalFrame(CVPixelBufferRef input, int q, size_t w, size_t
                 memcpy(static_cast<uint8_t *>(mirror)+y*w*4,ptr+y*stride,w*4);
         }
         if (result==kCVReturnSuccess) CVPixelBufferUnlockBaseAddress(out,kCVPixelBufferLock_ReadOnly);
-        if (!ptr || stride<w*4 || (!checked && !checkSamples(input,static_cast<uint8_t *>(mirror),w,h,q))) {
+        if (!ptr || stride<w*4 || (verifiedTransform!=transform &&
+            !checkSamples(input,static_cast<uint8_t *>(mirror),w,h,q,full))) {
             CVPixelBufferRelease(out);
             return failMetal("verify",result);
         }
-        if (!checked) TVLog(@"V10.22 RFB50 phase=metal stage=verified size=%zux%zu rotation=%d samples=81",w,h,q);
-        checked = true;
+        if (verifiedTransform!=transform)
+            TVLog(@"V10.23 RFB50 phase=metal stage=verified size=%zux%zu rotation=%d samples=81 native=%d",
+                w,h,q,(int)full);
+        verifiedTransform = transform;
         return out;
     }
 }

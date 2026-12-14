@@ -113,3 +113,12 @@
 "Faster downscaling" = "Thu nhỏ nhanh";
 "Limit bitrate peaks" = "Giới hạn đỉnh dữ liệu";
 "Metal at half scale" = "Dùng Metal ở tỷ lệ 0,5";
+"Native H.264" = "H.264 hình gốc";
+"Encoding mode" = "Chế độ mã hóa";
+"A · Standard" = "A · Tiêu chuẩn";
+"B · Direct" = "B · Trực tiếp";
+"C · Apple" = "C · Apple";
+"A · Standard (V10.22)" = "A · Tiêu chuẩn (V10.22)";
+"B · Direct via Metal" = "B · Khung gốc qua Metal";
+"C · Metal + Apple low latency" = "C · Metal + Apple độ trễ thấp";
+"Use scale 1.00, 60 FPS, reduced H.264 send delay and one H.264 Receiver. B sends the Metal buffer to the encoder. C also requests Apple low latency. Apply and reconnect after changing modes. Unsupported paths fall back automatically." = "Chọn tỷ lệ 1,00, 60 FPS, bật giảm thời gian chờ gửi H.264 và chỉ kết nối một Receiver H.264. B đưa khung gốc từ Metal vào bộ mã hóa. C bật thêm chế độ độ trễ thấp của Apple. Sau khi đổi, nhấn Áp dụng và kết nối lại. Máy tự dùng cách cũ nếu không hỗ trợ.";

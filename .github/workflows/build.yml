@@ -105,6 +105,8 @@ jobs:
             clang -std=c11 -O2 -Wall -Wextra -Werror "tests/test-$test.c" -o "$RUNNER_TEMP/test-$test"
             "$RUNNER_TEMP/test-$test"
           done
+          c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-h264-native.cpp -o "$RUNNER_TEMP/test-h264-native"
+          "$RUNNER_TEMP/test-h264-native"
       - name: Apply H.264 sender patch
         run: git -C VNCServerSource apply "$GITHUB_WORKSPACE/scripts/libvncserver-openh264.patch"
       - name: Test RFB H.264 resize and fallback

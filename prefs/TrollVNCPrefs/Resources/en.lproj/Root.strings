@@ -229,3 +229,12 @@
 "Faster downscaling" = "Faster downscaling";
 "Limit bitrate peaks" = "Limit bitrate peaks";
 "Metal at half scale" = "Metal at half scale";
+"Native H.264" = "Native H.264";
+"Encoding mode" = "Encoding mode";
+"A · Standard" = "A · Standard";
+"B · Direct" = "B · Direct";
+"C · Apple" = "C · Apple";
+"A · Standard (V10.22)" = "A · Standard (V10.22)";
+"B · Direct via Metal" = "B · Direct via Metal";
+"C · Metal + Apple low latency" = "C · Metal + Apple low latency";
+"Use scale 1.00, 60 FPS, reduced H.264 send delay and one H.264 Receiver. B sends the Metal buffer to the encoder. C also requests Apple low latency. Apply and reconnect after changing modes. Unsupported paths fall back automatically." = "Use scale 1.00, 60 FPS, reduced H.264 send delay and one H.264 Receiver. B sends the Metal buffer to the encoder. C also requests Apple low latency. Apply and reconnect after changing modes. Unsupported paths fall back automatically.";
