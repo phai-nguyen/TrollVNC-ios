@@ -31,7 +31,8 @@ static inline bool tv120KeyDue(const TV117Rate &s, uint64_t nowNs, uint64_t last
 // request. It can include reader scheduling, so only use it for a previous
 // large body, never in isolation, and never count a blocked write twice.
 static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
-                                    size_t bytes, uint64_t write, uint64_t wait) {
+                                    size_t bytes, uint64_t write, uint64_t wait,
+                                    bool receiverSlow = false) {
     if (!s.bps || !enabled) {
         s = {};
         s.bps = TV117FullRate;
@@ -43,21 +44,23 @@ static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
     const bool large = bytes > 48u * 1024u;
     // A long write is measured locally. The second signal is a bounded
     // return delay following a large body, excluding long idle periods.
-    const bool severe = (large && write >= 100) ||
+    const bool severe = receiverSlow || (large && write >= 100) ||
         (s.previousLarge && wait >= 250 && wait <= 1000 && now - s.lastMs <= 1200);
-    if (bytes >= 16u * 1024u || write >= 12 || wait >= 50) s.busyMs = now;
+    if (receiverSlow || bytes >= 16u * 1024u || write >= 12 || wait >= 50) s.busyMs = now;
     s.previousLarge = !stalled && large;
     s.lastMs = now;
     if (gap || (s.strikeMs && now - s.strikeMs > 600)) s.strikeMs = 0;
     if (stalled || late || severe) {
         if ((s.strikeMs || severe) && (!s.changedMs || now - s.changedMs >= 500)) {
             if (s.bps > TV117Floor) {
-                const unsigned step = s.strikeMs ? 500000 : 250000;
+                const unsigned step = s.strikeMs && !receiverSlow ? 500000 : 250000;
                 s.bps = s.bps >= TV117Floor + step ? s.bps - step : TV117Floor;
                 s.changedMs = now;
             }
             s.strikeMs = 0;
-        } else {
+        } else if (!receiverSlow) {
+            // A receiver signal inside the cooldown must not arm a
+            // future second penalty for the same stalled write.
             s.strikeMs = now;
         }
     }

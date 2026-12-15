@@ -26,7 +26,7 @@ static CVPixelBufferRef failMetal(const char *stage, NSInteger code) {
     // A background GPU denial, unsupported IOSurface or bad shader must
     // never stall an RFB session or cause repeated work on the main queue.
     disabled = true;
-    TVLog(@"V10.24 RFB50 phase=metal path=cpu stage=%s status=%ld",stage,(long)code);
+    TVLog(@"V10.26 RFB50 phase=metal path=cpu stage=%s status=%ld",stage,(long)code);
     if (pool) CVPixelBufferPoolRelease(pool);
     if (cache) CFRelease(cache);
     pool = NULL;
@@ -59,7 +59,7 @@ static void prepareMetal(void) {
                 device = d;
                 queue = commands;
                 pipeline = p;
-                TVLog(@"V10.24 RFB50 phase=metal stage=ready");
+                TVLog(@"V10.26 RFB50 phase=metal stage=ready");
             });
         }
     });
@@ -181,7 +181,7 @@ CVPixelBufferRef tv122MetalFrame(CVPixelBufferRef input, int q, size_t w, size_t
             return failMetal("verify",result);
         }
         if (verifiedTransform!=transform)
-            TVLog(@"V10.24 RFB50 phase=metal stage=verified size=%zux%zu rotation=%d samples=81 native=%d",
+            TVLog(@"V10.26 RFB50 phase=metal stage=verified size=%zux%zu rotation=%d samples=81 native=%d",
                 w,h,q,(int)full);
         verifiedTransform = transform;
         return out;

@@ -95,6 +95,8 @@ jobs:
           "$RUNNER_TEMP/test-h264-publish"
           c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-h264-rate.cpp -o "$RUNNER_TEMP/test-h264-rate"
           "$RUNNER_TEMP/test-h264-rate"
+          c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-h264-delivery.cpp -o "$RUNNER_TEMP/test-h264-delivery"
+          "$RUNNER_TEMP/test-h264-delivery"
           c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-h264-recovery.cpp -o "$RUNNER_TEMP/test-h264-recovery"
           "$RUNNER_TEMP/test-h264-recovery"
           c++ -std=c++17 -O2 -Wall -Wextra -Werror tests/test-h264-half.cpp -o "$RUNNER_TEMP/test-h264-half"
@@ -107,6 +109,10 @@ jobs:
           done
           c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-h264-native.cpp -o "$RUNNER_TEMP/test-h264-native"
           "$RUNNER_TEMP/test-h264-native"
+      - name: Check LAN throughput, timeouts and fragmented transfers
+        run: |
+          clang -std=c11 -O2 -Wall -Wextra -Werror -pthread -Isrc tests/test-lan.c -o "$RUNNER_TEMP/test-lan"
+          timeout 35 "$RUNNER_TEMP/test-lan"
       - name: Apply H.264 sender patch
         run: git -C VNCServerSource apply "$GITHUB_WORKSPACE/scripts/libvncserver-openh264.patch"
       - name: Test RFB H.264 resize and fallback

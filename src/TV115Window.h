@@ -28,6 +28,8 @@ typedef struct {
     bool pushing;      // immutable send snapshot until the next consume
     unsigned depth;
     uint64_t resumedNs;
+    TV126Signal signal;
+    unsigned pendingLimit;
 } TV115Window;
 
 static inline void tv115Record(TV115Window *w, bool full, bool incremental, bool regionEmpty) {

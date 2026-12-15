@@ -44,7 +44,7 @@
  	rfbDecrClientRef(cl);
 --- a/src/libvncserver/rfbserver.c
 +++ b/src/libvncserver/rfbserver.c
-@@ -39,6 +39,20 @@
+@@ -39,6 +39,22 @@
  #include "private.h"
  #include "rfb/rfbconfig.h"
 
@@ -61,11 +61,13 @@
 +extern int tv119ReadMarker(rfbClientPtr cl);
 +extern int tv121Feedback(rfbClientPtr cl, const uint8_t body[11]);
 +extern int tv121Cancel(rfbClientPtr cl);
++#define TV_LAN_ENCODING 0xd44c4e31u
++extern void tvLANServe(rfbClientPtr cl);
 +
  #ifdef LIBVNCSERVER_HAVE_FCNTL_H
  #include <fcntl.h>
  #endif
-@@ -2353,8 +2367,34 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
+@@ -2353,8 +2369,34 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
       *
       * Currently: cl->enableCursorShapeUpdates can *never* be turned off...
       */
@@ -100,10 +102,25 @@
 
          if ((n = rfbReadExact(cl, ((char *)&msg) + 1,
                             sz_rfbSetEncodingsMsg - 1)) <= 0) {
-@@ -2410,6 +2450,19 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
+@@ -2410,6 +2452,34 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
 
              switch (enc) {
 
++            case TV_LAN_ENCODING:
++                /* A dedicated, authenticated session only. Never switch a live
++                 * framebuffer stream or a mixed encoding list into a test. */
++                if (msg.se.nEncodings == 1 && lastPreferredEncoding == UINT32_MAX &&
++                    !cl->readyForSetColourMapEntries && cl->state == RFB_NORMAL &&
++                    cl->screen->authPasswdData && !cl->reverseConnection &&
++                    !cl->sslctx && !cl->wsctx) {
++                    LOCK(cl->sendMutex);
++                    cl->preferredEncoding = (int)TV_LAN_ENCODING;
++                    UNLOCK(cl->sendMutex);
++                    tvLANServe(cl);
++                    rfbCloseClient(cl);
++                    return;
++                }
++                break;
 +            case 0xd4565732u: /* TVW2: private two-request window */
 +                tv115Offered |= 1;
 +                break;
@@ -120,7 +137,7 @@
              case rfbEncodingCopyRect:
  		cl->useCopyRect = TRUE;
                  break;
-@@ -2625,6 +2678,8 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
+@@ -2625,6 +2695,8 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
 
 
 
@@ -129,7 +146,7 @@
          if (cl->preferredEncoding == -1) {
              if (lastPreferredEncoding==-1) {
                  cl->preferredEncoding = rfbEncodingRaw;
-@@ -2646,6 +2701,11 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
+@@ -2646,6 +2718,11 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
            }
          }
          
@@ -141,7 +158,7 @@
  	if (cl->enableCursorPosUpdates && !cl->enableCursorShapeUpdates) {
  	  rfbLog("Disabling cursor position updates for client %s\n",
  		 cl->host);
-@@ -2668,6 +2728,7 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
+@@ -2668,6 +2745,7 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
              return;
          }
 
@@ -149,7 +166,7 @@
          rfbStatRecordMessageRcvd(cl, msg.type, sz_rfbFramebufferUpdateRequestMsg,sz_rfbFramebufferUpdateRequestMsg);
 
          /* The values come in based on the scaled screen, we need to convert them to
-@@ -2689,6 +2750,8 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
+@@ -2689,6 +2767,8 @@ rfbProcessClientNormalMessage(rfbClientPtr cl)
  			   msg.fur.y+msg.fur.h);
 
          LOCK(cl->updateMutex);
@@ -158,7 +175,7 @@
  	sraRgnOr(cl->requestedRegion,tmpRegion);
 
  	if (!cl->readyForSetColourMapEntries) {
-@@ -3204,6 +3267,12 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
+@@ -3204,6 +3284,12 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
      if (cl->useNewFBSize && cl->newFBSizePending) {
        LOCK(cl->updateMutex);
        cl->newFBSizePending = FALSE;
@@ -171,7 +188,7 @@
        UNLOCK(cl->updateMutex);
        fu->type = rfbFramebufferUpdate;
        fu->nRects = Swap16IfLE(1);
-@@ -3354,6 +3423,25 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
+@@ -3354,6 +3440,25 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
       * updateCopyRegion to this.
       */
 
@@ -197,7 +214,7 @@
      updateCopyRegion = sraRgnCreateRgn(cl->copyRegion);
      sraRgnAnd(updateCopyRegion,cl->requestedRegion);
      tmpRegion = sraRgnCreateRgn(cl->requestedRegion);
-@@ -3382,7 +3470,13 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
+@@ -3382,7 +3487,13 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
       sraRgnSubtract(cl->modifiedRegion,updateRegion);
       sraRgnSubtract(cl->modifiedRegion,updateCopyRegion);
 
@@ -212,7 +229,7 @@
       sraRgnMakeEmpty(cl->copyRegion);
       cl->copyDX = 0;
       cl->copyDY = 0;
-@@ -3580,7 +3674,25 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
+@@ -3580,7 +3691,25 @@ rfbSendFramebufferUpdate(rfbClientPtr cl,
          if (cl->screen!=cl->scaledScreen)
              rfbScaledCorrection(cl->screen, cl->scaledScreen, &x, &y, &w, &h, "rfbSendFramebufferUpdate");
 
@@ -239,3 +256,25 @@
  	case -1:
          case rfbEncodingRaw:
              if (!rfbSendRectEncodingRaw(cl, x, y, w, h))
+@@ -4084,6 +4217,10 @@ rfbSendServerCutText(rfbScreenInfoPtr rfbScreen,char *str, int len)
+         sct.type = rfbServerCutText;
+         sct.length = Swap32IfLE(len);
+         LOCK(cl->sendMutex);
++        if ((uint32_t)cl->preferredEncoding == TV_LAN_ENCODING) {
++            UNLOCK(cl->sendMutex);
++            continue;
++        }
+         if (rfbWriteExact(cl, (char *)&sct,
+                        sz_rfbServerCutTextMsg) < 0) {
+             rfbLogPerror("rfbSendServerCutText: write");
+@@ -4115,6 +4252,10 @@ rfbSendServerCutTextUTF8(rfbScreenInfoPtr rfbScreen,char *str, int len, char *fa
+     while ((cl = rfbClientIteratorNext(iterator)) != NULL) {
+         sct.type = rfbServerCutText;
+         LOCK(cl->sendMutex);
++        if ((uint32_t)cl->preferredEncoding == TV_LAN_ENCODING) {
++            UNLOCK(cl->sendMutex);
++            continue;
++        }
+         if (cl->enableExtendedClipboard) {
+             sct.length = Swap32IfLE(len);
+             if (cl->extClipboardData != NULL) {

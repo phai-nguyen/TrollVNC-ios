@@ -57,7 +57,13 @@ int tv115Consume(rfbClientPtr cl, int eligible) {
         w->depth = w->push.pending;
         w->resumedNs = w->push.resumedNs;
         w->push.resumedNs = 0;
-        w->carried = w->depth < TV121MaxPending;
+        // Honor a request already issued, including a raced extra grant.
+        // Only withhold future credits. Never reject an encoded picture.
+        if (!tv126Enabled(cl)) tv126Clear(&w->push.delivery);
+        w->signal = tv126Take(&w->push.delivery, now);
+        w->pendingLimit = tv126Limited(&w->push.delivery, now) ? 2 : TV121MaxPending;
+        w->carried = w->depth < w->pendingLimit;
+        w->push.blocked = !w->carried;
         return w->carried;
     }
     return tv115Take(w, ok);
@@ -71,12 +77,23 @@ int tv121Feedback(rfbClientPtr cl, const uint8_t body[11]) {
     if (!w->push.offered) return w->push.last ? 0 : -1;
     const uint32_t seq = tv121Read32(body + 3);
     uint64_t elapsed = 0;
-    if (!tv121Release(&w->push, seq, tv115Now(), &elapsed)) return 0;
-    tv121OnFeedback(cl, seq, elapsed, tv121Read32(body + 7), w->push.pending, body[2] != 0);
+    const uint64_t now = tv115Now();
+    if (!tv121Release(&w->push, seq, now, &elapsed)) return 0;
+    const uint32_t holdUs = tv121Read32(body + 7);
+    tv121OnFeedback(cl, seq, elapsed, holdUs, w->push.pending, body[2] != 0);
+    tv126Observe(&w->push.delivery, tv126Enabled(cl), seq, now, elapsed, holdUs,
+                 body[2] != 0 || w->push.refreshDue);
     // After an extra frame, drain below the normal limit before waking
     // the sender. Keep an explicit refresh even if that ACK is deferred.
     w->push.refreshDue |= body[2] != 0;
-    if (w->push.pending >= TV121MaxPending) return 0;
+    const unsigned limit = tv126Limited(&w->push.delivery, now) ? 2 : TV121MaxPending;
+    if (w->push.pending >= limit) {
+        w->push.blocked = true;
+        w->push.resumedNs = 0;
+        return 0;
+    }
+    if (w->push.blocked) w->push.resumedNs = now;
+    w->push.blocked = false;
     const int result = w->push.refreshDue ? 2 : 1;
     w->push.refreshDue = false;
     return result;

@@ -12,12 +12,25 @@
 #include <stdio.h>
 
 static int resets, frames;
+static int lanStarts;
+#ifndef TV_LAN_EXTERNAL_TEST
+void tvLANServe(rfbClientPtr client) {
+    assert(client->state == RFB_NORMAL && !client->readyForSetColourMapEntries);
+    assert(client->screen->authPasswdData && !client->reverseConnection);
+    assert(sraRgnEmpty(client->requestedRegion));
+    ++lanStarts;
+    // A clipboard broadcast must not corrupt a speed test.
+    rfbSendServerCutText(client->screen, "abc", 3);
+}
+#endif
 static TV115Window window;
 static bool canPipeline = true;
 static uint64_t tick = 0;
 static uint64_t tv115Now(void) { return tick += 1000; }
 static bool tv115Allowed(void) { return canPipeline; }
 static TV115Window *tv115ForClient(rfbClientPtr cl) { (void)cl; return &window; }
+static bool adaptive = true;
+static bool tv126Enabled(rfbClientPtr cl) { return cl && canPipeline && adaptive; }
 static uint32_t marker;
 static void tv119OnMarker(rfbClientPtr cl, uint32_t value) {
     (void)cl;
@@ -26,7 +39,7 @@ static void tv119OnMarker(rfbClientPtr cl, uint32_t value) {
 static unsigned acknowledgments, refreshes;
 static void tv121OnFeedback(rfbClientPtr cl, uint32_t seq, uint64_t ns, uint32_t holdUs,
                             unsigned pending, bool refresh) {
-    assert(cl && seq && ns && holdUs == 0x010203u && pending < TV122Slots);
+    assert(cl && seq && ns && (holdUs == 0x010203u || holdUs == 262495u || holdUs == 4391u) && pending < TV122Slots);
     ++acknowledgments;
     if (refresh) ++refreshes;
 }
@@ -208,7 +221,91 @@ static void testSubscription(rfbClientPtr c, int fd, char *landscape) {
     rfbMarkRectAsModified(c->screen,0,0,80,48);
     assert(rfbSendFramebufferUpdate(c,c->modifiedRegion));
     assert(!window.push.running && !window.tagged && sraRgnEmpty(c->requestedRegion));
+    // New subscription. Three outstanding frames, followed by a slow
+    // receiver ACK while the request region is closed. No timer or sleep.
+    canPipeline = true;
+    input(c,fd,offer,sizeof(offer));
+    c->enableCursorShapeUpdates = TRUE;
+    input(c,fd,rotated,sizeof(rotated));
+    for (unsigned i=0; i<3; ++i) {
+        rfbMarkRectAsModified(c->screen,0,0,80,48);
+        assert(rfbSendFramebufferUpdate(c,c->modifiedRegion));
+        assert(window.pushing && window.pendingLimit == 3 && window.depth==i+1);
+    }
+    assert(sraRgnEmpty(c->requestedRegion));
+    uint32_t seq = window.push.last-2;
+    tv115BE32(ack+4,seq);
+    tv115BE32(ack+8,262495);
+    tick += 327520000;
+    input(c,fd,ack,sizeof(ack));
+    input(c,fd,ack,sizeof(ack));
+    assert(window.push.pending==2 && window.push.blocked && sraRgnEmpty(c->requestedRegion));
+    assert(window.push.delivery.queued.seq==seq && !window.push.resumedNs);
+    tv115BE32(ack+4,seq+1);
+    tv115BE32(ack+8,4391);
+    tick += 20000000;
+    input(c,fd,ack,sizeof(ack));
+    assert(!sraRgnEmpty(c->requestedRegion) && window.push.pending==1);
+    const uint64_t resumed = tick;
+    rfbMarkRectAsModified(c->screen,0,0,80,48);
+    assert(rfbSendFramebufferUpdate(c,c->modifiedRegion));
+    assert(window.pushing && window.pendingLimit==2 && window.depth==2);
+    assert(window.signal.seq==seq && window.signal.holdUs==262495);
+    assert(window.resumedNs==resumed && sraRgnEmpty(c->requestedRegion));
+    tv115BE32(ack+4,seq+2);
+    input(c,fd,ack,sizeof(ack));
+    rfbMarkRectAsModified(c->screen,0,0,80,48);
+    assert(rfbSendFramebufferUpdate(c,c->modifiedRegion));
+    assert(window.pendingLimit==2 && !window.signal.sampleNs && sraRgnEmpty(c->requestedRegion));
+    tick += 600000000;
+    tv115BE32(ack+4,seq+3);
+    input(c,fd,ack,sizeof(ack));
+    rfbMarkRectAsModified(c->screen,0,0,80,48);
+    assert(rfbSendFramebufferUpdate(c,c->modifiedRegion));
+    assert(window.pendingLimit==3 && !sraRgnEmpty(c->requestedRegion));
+    adaptive = false;
+    tick += 500000000;
+    tv115BE32(ack+4,seq+4);
+    tv115BE32(ack+8,262495);
+    input(c,fd,ack,sizeof(ack));
+    assert(!window.push.delivery.pressureNs && !window.push.delivery.queued.sampleNs);
+    adaptive = true;
+    puts("TVP1 delivery PASS: pressure, duplicate, single signal, expiry, opt-out");
     puts("TVP1 RFB PASS: 3+1 cap, drained TCP, duplicate ACK, deferred refresh, resize, old ACK, multi-viewer");
+}
+
+static void testLANOffer(rfbScreenInfoPtr screen) {
+    const uint8_t offer[] = {2,0,0,1, 0xd4,0x4c,0x4e,0x31};
+    const uint8_t mixed[] = {2,0,0,2, 0xd4,0x4c,0x4e,0x31, 0,0,0,0};
+    char protocol[sz_rfbProtocolVersionMsg];
+    for (int scenario = 0; scenario <= 5; ++scenario) {
+        int pair[2];
+        assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+        rfbClientPtr cl = rfbNewClient(screen, pair[0]);
+        assert(cl);
+        readBytes(pair[1], protocol, sizeof(protocol));
+        cl->state = RFB_NORMAL;
+        screen->authPasswdData = scenario ? (void *)screen : NULL;
+        if (scenario == 1) cl->reverseConnection = TRUE;
+        if (scenario == 2) cl->preferredEncoding = 50;
+        if (scenario == 3) cl->readyForSetColourMapEntries = TRUE;
+        if (scenario == 4) input(cl, pair[1], mixed, sizeof(mixed));
+        else {
+            assert(write(pair[1], offer, sizeof(offer)) == (ssize_t)sizeof(offer));
+            rfbProcessClientMessage(cl);
+        }
+        if (scenario < 5) {
+            assert(!lanStarts && cl->sock != RFB_INVALID_SOCKET);
+            rfbCloseClient(cl);
+        } else {
+            assert(lanStarts == 1 && cl->sock == RFB_INVALID_SOCKET);
+            char c;
+            assert(read(pair[1], &c, 1) == 0);
+        }
+        rfbClientConnectionGone(cl);
+        close(pair[1]);
+        screen->authPasswdData = NULL;
+    }
 }
 
 int main(void) {
@@ -221,6 +318,7 @@ int main(void) {
     rfbScreenInfoPtr screen = rfbGetScreen(&argumentCount, NULL, 48, 80, 8, 3, 4);
     assert(screen);
     screen->frameBuffer = portrait;
+    testLANOffer(screen);
     rfbClientPtr client = rfbNewClient(screen, sockets[0]);
     assert(client);
     char protocol[sz_rfbProtocolVersionMsg];

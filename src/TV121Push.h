@@ -2,6 +2,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "TV126Delivery.h"
 
 // TVP1 is a subscription to changed, full-screen H.264 updates. Only retain
 // timestamps here. When full, RFB's dirty region coalesces newer captures
@@ -16,10 +17,13 @@ typedef struct {
     uint64_t lastExtraNs;
     bool extra, draining, refreshDue;
     uint64_t resumedNs;
+    TV126Delivery delivery;
+    bool blocked;
 } TV121Push;
 
 static inline void tv121Stop(TV121Push *s) {
-    s->running = false;
+    s->running = s->blocked = false;
+    tv126Clear(&s->delivery);
     s->head = s->pending = 0;
     s->resumedNs = s->lastExtraNs = 0;
     s->extra = s->draining = s->refreshDue = false;
@@ -31,7 +35,7 @@ static inline void tv121Stop(TV121Push *s) {
 // No growing credit on an idle screen, congested TCP stream or ACK drought.
 static inline bool tv122Due(const TV121Push *s, uint64_t now) {
     if (!s->running || !s->offered || s->pending != TV121MaxPending ||
-        s->extra || s->draining) return false;
+        s->extra || s->draining || tv126Limited(&s->delivery, now)) return false;
     const uint64_t first = s->reservedNs[s->head];
     const uint64_t last = s->reservedNs[(s->head + s->pending - 1) % TV122Slots];
     return now >= last && last >= first && now-last >= 25000000ULL &&
