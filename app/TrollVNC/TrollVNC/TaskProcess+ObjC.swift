@@ -81,23 +81,24 @@ private extension NSObject {
 }
 
 private func _NSErrorWithErrno(_ posixErrno: Int32, reading: Bool, path: String? = nil, url: URL? = nil, extraUserInfo: [String: Any]? = nil) -> NSError {
-    let cocoaError: CocoaError.Code = if reading {
+    let cocoaError: CocoaError.Code
+    if reading {
         switch posixErrno {
-        case EFBIG: .fileReadTooLarge
-        case ENOENT: .fileReadNoSuchFile
-        case EPERM, EACCES: .fileReadNoPermission
-        case ENAMETOOLONG: .fileReadUnknown
-        default: .fileReadUnknown
+        case EFBIG: cocoaError = .fileReadTooLarge
+        case ENOENT: cocoaError = .fileReadNoSuchFile
+        case EPERM, EACCES: cocoaError = .fileReadNoPermission
+        case ENAMETOOLONG: cocoaError = .fileReadUnknown
+        default: cocoaError = .fileReadUnknown
         }
     } else {
         switch posixErrno {
-        case ENOENT: .fileNoSuchFile
-        case EPERM, EACCES: .fileWriteNoPermission
-        case ENAMETOOLONG: .fileWriteInvalidFileName
-        case EDQUOT, ENOSPC: .fileWriteOutOfSpace
-        case EROFS: .fileWriteVolumeReadOnly
-        case EEXIST: .fileWriteFileExists
-        default: .fileWriteUnknown
+        case ENOENT: cocoaError = .fileNoSuchFile
+        case EPERM, EACCES: cocoaError = .fileWriteNoPermission
+        case ENAMETOOLONG: cocoaError = .fileWriteInvalidFileName
+        case EDQUOT, ENOSPC: cocoaError = .fileWriteOutOfSpace
+        case EROFS: cocoaError = .fileWriteVolumeReadOnly
+        case EEXIST: cocoaError = .fileWriteFileExists
+        default: cocoaError = .fileWriteUnknown
         }
     }
 
@@ -493,11 +494,7 @@ open class TaskProcess: NSObject {
             argv.deallocate()
         }
 
-        let env: [String: String] = if let e = environment {
-            e
-        } else {
-            ProcessInfo.processInfo.environment
-        }
+        let env: [String: String] = environment ?? ProcessInfo.processInfo.environment
 
         let nenv = env.count
         let envp = UnsafeMutablePointer<UnsafeMutablePointer<Int8>?>.allocate(capacity: 1 + nenv)

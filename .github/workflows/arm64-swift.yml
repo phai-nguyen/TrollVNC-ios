@@ -19,7 +19,7 @@ jobs:
           sparse-checkout: iPhoneOS16.5.sdk
           path: sdks
           persist-credentials: false
-      - name: Build the unchanged Swift process wrapper for ARM64
+      - name: Build the Swift 5.8 process wrapper for ARM64
         shell: bash
         run: |
           set -euo pipefail
