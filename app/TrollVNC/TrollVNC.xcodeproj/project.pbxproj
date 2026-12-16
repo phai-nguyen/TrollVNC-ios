@@ -8,6 +8,9 @@
 
 /* Begin PBXBuildFile section */
         A10300000000000000000001 /* Network.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10300000000000000000002; };
+        A12800000000000000000001 /* ReplayKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A12800000000000000000002; };
+        A12800100000000000000001 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A12800100000000000000002; };
+        A12800200000000000000001 /* MediaPlayer.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A12800200000000000000002; };
         A10300000000000000000003 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10300000000000000000004; };
 		615360AA2E65BEFD00643E64 /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 615360A92E65BEFD00643E64 /* Main.storyboard */; };
 		615401B02EB1180C009FDD6F /* TVNCClientCell.m in Sources */ = {isa = PBXBuildFile; fileRef = CC91EF922E6CA6C5002F5B2A /* TVNCClientCell.m */; };
@@ -57,6 +60,9 @@
 
 /* Begin PBXFileReference section */
         A10300000000000000000002 /* Network.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Network.framework; path = System/Library/Frameworks/Network.framework; sourceTree = SDKROOT; };
+        A12800000000000000000002 /* ReplayKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ReplayKit.framework; path = System/Library/Frameworks/ReplayKit.framework; sourceTree = SDKROOT; };
+        A12800100000000000000002 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
+        A12800200000000000000002 /* MediaPlayer.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MediaPlayer.framework; path = System/Library/Frameworks/MediaPlayer.framework; sourceTree = SDKROOT; };
         A10300000000000000000004 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		61535F572E6590A100643E64 /* TrollVNC.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TrollVNC.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		615360A82E65BEFD00643E64 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
@@ -118,6 +124,9 @@
 				CC1BF93E2F101B2F00111D96 /* SpringBoardServices.tbd in Frameworks */,
 				61C756BE2E65BDAC00B2B371 /* Preferences.tbd in Frameworks */,
                 A10300000000000000000001 /* Network.framework in Frameworks */,
+                A12800000000000000000001 /* ReplayKit.framework in Frameworks */,
+                A12800100000000000000001 /* AVFoundation.framework in Frameworks */,
+                A12800200000000000000001 /* MediaPlayer.framework in Frameworks */,
                 A10300000000000000000003 /* Security.framework in Frameworks */,
 				615EFE9F2F1602D700187EAF /* CoreServices.framework in Frameworks */,
 			);
@@ -179,6 +188,9 @@
 			isa = PBXGroup;
 			children = (
                 A10300000000000000000002 /* Network.framework */,
+                A12800000000000000000002 /* ReplayKit.framework */,
+                A12800100000000000000002 /* AVFoundation.framework */,
+                A12800200000000000000002 /* MediaPlayer.framework */,
                 A10300000000000000000004 /* Security.framework */,
 				615EFE9E2F1602D700187EAF /* CoreServices.framework */,
 				61C756662E65B72E00B2B371 /* NetworkExtension.framework */,

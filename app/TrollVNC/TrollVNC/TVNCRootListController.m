@@ -42,6 +42,7 @@
 #ifdef THEBOOTSTRAP
 #import "GitHubReleaseUpdater.h"
 #import "Control.h"
+#import "../../../audio/TV128Panel.inc"
 
 static NSString *TVNCReadApplyStatus(void) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -344,7 +345,15 @@ NS_INLINE BOOL TVNCIsValidBindHostLiteral(NSString *host) {
 
     BOOL isPad = ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad);
     if (isApp || isPad) {
+#ifdef THEBOOTSTRAP
+        UIBarButtonItem *audioItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"speaker.wave.2.fill"]
+            style:UIBarButtonItemStylePlain target:self action:@selector(showAudio)];
+        audioItem.accessibilityLabel = @"Âm thanh";
+        audioItem.tintColor = _primaryColor;
+        self.navigationItem.leftBarButtonItems = @[clientsItem, audioItem];
+#else
         self.navigationItem.leftBarButtonItem = clientsItem;
+#endif
         self.navigationItem.rightBarButtonItem = applyItem;
     } else {
         self.navigationItem.rightBarButtonItems = @[
@@ -373,6 +382,12 @@ NS_INLINE BOOL TVNCIsValidBindHostLiteral(NSString *host) {
     [self updateFirstGroupAndReload:YES];
 }
 
+#ifdef THEBOOTSTRAP
+- (void)showAudio {
+    [self.navigationController pushViewController:[TV128Panel new] animated:YES];
+}
+#endif
+
 - (void)showClients {
     TVNCClientListController *vc = [[TVNCClientListController alloc] init];
     vc.bundle = self.bundle;
@@ -400,7 +415,7 @@ NS_INLINE BOOL TVNCIsValidBindHostLiteral(NSString *host) {
             stringWithFormat:NSLocalizedStringFromTableInBundle(@"TrollVNC (%@) v%@", @"Localizable", self.bundle, nil),
                              packageScheme, versionString];
 #ifdef THEBOOTSTRAP
-        footerText = [footerText stringByAppendingString:@" · V10.27 RFB/H.264"];
+        footerText = [footerText stringByAppendingString:@" · V10.28 RFB/H.264"];
 #endif
         _defaultFooterText = footerText;
     }
