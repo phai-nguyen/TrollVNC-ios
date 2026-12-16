@@ -131,7 +131,7 @@ jobs:
 
   build:
     needs: [test-rfb-resize, test-scale-arm64]
-    runs-on: macos-15-intel
+    runs-on: ${{ github.ref == 'refs/heads/main' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 90
     defaults:
       run:
@@ -216,10 +216,14 @@ jobs:
           {
             signing_bin="$RUNNER_TEMP/trollvnc-signing"
             mkdir -p "$signing_bin"
-            curl --fail --show-error --silent --location --retry 3 --max-time 90 \
-              https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7/ldid_macosx_x86_64 \
-              --output "$signing_bin/ldid"
-            xcrun lipo "$signing_bin/ldid" -verify_arch x86_64
+            release_url="https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus7"
+            if [[ "$(uname -m)" == arm64 ]] && curl -fsSL --retry 2 --max-time 90 \
+                "$release_url/ldid_macosx_arm64" -o "$signing_bin/ldid"; then
+              xcrun lipo "$signing_bin/ldid" -verify_arch arm64
+            else
+              curl -fsSL --retry 3 --max-time 90 "$release_url/ldid_macosx_x86_64" -o "$signing_bin/ldid"
+              xcrun lipo "$signing_bin/ldid" -verify_arch x86_64
+            fi
             chmod 755 "$signing_bin/ldid"
             shasum -a 256 "$signing_bin/ldid"
             echo "$signing_bin" >> "$GITHUB_PATH"
