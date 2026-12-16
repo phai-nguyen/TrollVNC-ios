@@ -30,7 +30,7 @@ jobs:
           tar -xJf "$RUNNER_TEMP/swift.tar.xz" -C "$RUNNER_TEMP/toolchain"
           swiftc="$RUNNER_TEMP/toolchain/linux/iphone/bin/swiftc"
           "$swiftc" --version
-          "$swiftc" -target arm64-apple-ios15.0 -sdk "$PWD/sdks/iPhoneOS16.5.sdk" \
+          "$swiftc" -resource-dir "$RUNNER_TEMP/toolchain/linux/iphone/lib/swift" -target arm64-apple-ios15.0 -sdk "$PWD/sdks/iPhoneOS16.5.sdk" \
             -parse-as-library -swift-version 5 -module-name TrollVNC -O \
             -emit-objc-header-path out/TrollVNC-Swift.h -c app/TrollVNC/TrollVNC/TaskProcess+ObjC.swift \
             -o out/TaskProcess.o
