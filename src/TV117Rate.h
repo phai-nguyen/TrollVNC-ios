@@ -7,12 +7,34 @@
 // One zero-initialized instance per encoder, used only under the send lock.
 // No receiver clock, new protocol fields or per-frame allocations are needed.
 struct TV117Rate {
-    unsigned bps, goodFrames, slowFrames;
+    unsigned bps, goodFrames, slowFrames, pressureWindows;
     bool previousLarge;
     uint64_t lastMs, strikeMs, changedMs, stableMs, busyMs;
 };
 static constexpr unsigned TV117FullRate = 3000000;
 static constexpr unsigned TV117Floor = 1500000;
+
+// The preference is in decimal Mbps. Never pass an arbitrary preference
+// value to VideoToolbox. Older installations start at the original 3 Mbps.
+static inline unsigned tv127SelectedRate(double mbps) {
+    return mbps == 5 ? 5000000U : mbps == 10 ? 10000000U : TV117FullRate;
+}
+
+// Small, consistently late frames can fill the ACK window without any
+// single receiver hold reaching 50 ms. Require two active intervals at
+// one rate, a fast encoder and sustained loss of throughput vs. capture.
+static inline bool tv127Pressure(TV117Rate &s, bool active, uint64_t startNs, double seconds,
+                                 uint64_t captured, uint64_t sent, uint64_t full,
+                                 uint64_t encodeNs, uint64_t longestGapNs) {
+    const bool congested = active && s.bps > TV117FullRate && s.changedMs <= startNs / 1000000ULL &&
+        seconds >= 2.0 && seconds <= 2.5 && captured >= seconds * 45 && sent &&
+        sent < captured * 0.88 && full * 10 >= sent * 7 && encodeNs <= sent * 15000000ULL &&
+        longestGapNs < 250000000ULL;
+    s.pressureWindows = congested ? s.pressureWindows + 1 : 0;
+    if (s.pressureWindows < 2) return false;
+    s.pressureWindows = 0;
+    return true;
+}
 
 // The encoder can insert its own IDRs. Only postpone our periodic force
 // during busy, negotiated 60 fps video. Never postpone an explicit refresh.
@@ -32,10 +54,10 @@ static inline bool tv120KeyDue(const TV117Rate &s, uint64_t nowNs, uint64_t last
 // large body, never in isolation, and never count a blocked write twice.
 static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
                                     size_t bytes, uint64_t write, uint64_t wait,
-                                    bool receiverSlow = false) {
-    if (!s.bps || !enabled) {
+                                    bool receiverSlow = false, unsigned ceiling = TV117FullRate) {
+    if (!s.bps || s.bps > ceiling || !enabled) {
         s = {};
-        s.bps = TV117FullRate;
+        s.bps = ceiling;
         if (!enabled) return s.bps;
     }
     const bool gap = s.lastMs && now - s.lastMs > 600;
@@ -53,8 +75,16 @@ static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
     if (stalled || late || severe) {
         if ((s.strikeMs || severe) && (!s.changedMs || now - s.changedMs >= 500)) {
             if (s.bps > TV117Floor) {
-                const unsigned step = s.strikeMs && !receiverSlow ? 500000 : 250000;
-                s.bps = s.bps >= TV117Floor + step ? s.bps - step : TV117Floor;
+                if (s.bps > TV117FullRate) {
+                    // Keep 75%, rounded down to a 250 kbps step. From
+                    // 3 Mbps down use the original conservative steps.
+                    const unsigned next = (s.bps * 3U / 1000000U) * 250000U;
+                    s.bps = next > TV117FullRate ? next : TV117FullRate;
+                } else {
+                    const unsigned step = s.strikeMs && !receiverSlow ? 500000 : 250000;
+                    s.bps = s.bps >= TV117Floor + step ? s.bps - step : TV117Floor;
+                }
+                s.pressureWindows = 0;
                 s.changedMs = now;
             }
             s.strikeMs = 0;
@@ -67,7 +97,7 @@ static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
     // A delayed request for a small frame may be scheduling jitter. Require
     // >= 90% timely arrivals, >= 30 timely frames and >= 2 s of traffic.
     // Serious pressure still invalidates the entire recovery interval.
-    if (s.bps == TV117FullRate || gap || stalled || late || severe || write > 12 || wait >= 150) {
+    if (s.bps == ceiling || s.pressureWindows || gap || stalled || late || severe || write > 12 || wait >= 150) {
         s.goodFrames = s.slowFrames = 0;
         s.stableMs = 0;
     } else {
@@ -80,7 +110,8 @@ static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
             s.goodFrames = s.slowFrames = 0;
             s.stableMs = 0;
         } else if (enough && timely && s.goodFrames >= 30) {
-            s.bps += 250000;
+            s.bps += s.bps >= TV117FullRate ? 500000U : 250000U;
+            if (s.bps > ceiling) s.bps = ceiling;
             s.changedMs = now;
             s.goodFrames = s.slowFrames = 0;
             s.stableMs = 0;

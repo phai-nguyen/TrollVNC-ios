@@ -223,11 +223,11 @@
 
 
 "To unblock previously blocked clients, restart the VNC service. The temporary block list is cleared on service restart." = "";
-"H.264 · 60 FPS" = "H.264 · 60 FPS";
-"At 60 FPS with reduced send delay and one compatible Receiver, severe or repeated stalls can lower the target from 3 to 1.5 Mbps. Busy video may delay periodic keyframes up to an 8 second interval. Text may soften. Turn off for 3 Mbps and 4 seconds." = "At 60 FPS with reduced send delay and one compatible Receiver, severe or repeated stalls can lower the target from 3 to 1.5 Mbps. Busy video may delay periodic keyframes up to an 8 second interval. Text may soften. Turn off for 3 Mbps and 4 seconds.";
+"H.264 · 30/60 FPS" = "H.264 · 30/60 FPS";
+"Choose an average target for 30 or 60 FPS (default 3 Mbps). Turn off Adaptive bitrate to keep this target. At 60 FPS with reduced send delay and one compatible Receiver, adaptation can lower it to 1.5 Mbps and extend the keyframe interval to 8 seconds. Apply and reconnect after changing settings." = "Choose an average target for 30 or 60 FPS (default 3 Mbps). Turn off Adaptive bitrate to keep this target. At 60 FPS with reduced send delay and one compatible Receiver, adaptation can lower it to 1.5 Mbps and extend the keyframe interval to 8 seconds. Apply and reconnect after changing settings.";
 "Adaptive bitrate" = "Adaptive bitrate";
 "Faster downscaling" = "Faster downscaling";
-"Limit bitrate peaks" = "Limit bitrate peaks";
+"H.264 bitrate" = "H.264 bitrate";
 "Metal at half scale" = "Metal at half scale";
 "Native H.264" = "Native H.264";
 "Encoding mode" = "Encoding mode";

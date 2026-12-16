@@ -328,9 +328,9 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>label</key>
-			<string>H.264 · 60 FPS</string>
+			<string>H.264 · 30/60 FPS</string>
 			<key>footerText</key>
-			<string>At 60 FPS with reduced send delay and one compatible Receiver, severe or repeated stalls can lower the target from 3 to 1.5 Mbps. Busy video may delay periodic keyframes up to an 8 second interval. Text may soften. Turn off for 3 Mbps and 4 seconds.</string>
+			<string>Choose an average target for 30 or 60 FPS (default 3 Mbps). Turn off Adaptive bitrate to keep this target. At 60 FPS with reduced send delay and one compatible Receiver, adaptation can lower it to 1.5 Mbps and extend the keyframe interval to 8 seconds. Apply and reconnect after changing settings.</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -358,15 +358,37 @@
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSSwitchCell</string>
+			<string>PSLinkListCell</string>
 			<key>defaults</key>
 			<string>com.82flex.trollvnc</string>
 			<key>key</key>
-			<string>H264LimitBursts</string>
+			<string>H264BitrateMbps</string>
 			<key>label</key>
-			<string>Limit bitrate peaks</string>
+			<string>H.264 bitrate</string>
+			<key>detail</key>
+			<string>TVNCListItemsController</string>
 			<key>default</key>
-			<true/>
+			<integer>3</integer>
+			<key>shortTitles</key>
+			<array>
+				<string>3 Mbps</string>
+				<string>5 Mbps</string>
+				<string>10 Mbps</string>
+			</array>
+			<key>validTitles</key>
+			<array>
+				<string>3 Mbps</string>
+				<string>5 Mbps</string>
+				<string>10 Mbps</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>3</integer>
+				<integer>5</integer>
+				<integer>10</integer>
+			</array>
+			<key>staticTextMessage</key>
+			<string>Choose an average target for 30 or 60 FPS (default 3 Mbps). Turn off Adaptive bitrate to keep this target. At 60 FPS with reduced send delay and one compatible Receiver, adaptation can lower it to 1.5 Mbps and extend the keyframe interval to 8 seconds. Apply and reconnect after changing settings.</string>
 		</dict>
 		<dict>
 			<key>cell</key>

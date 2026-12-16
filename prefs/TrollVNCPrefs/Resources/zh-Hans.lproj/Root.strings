@@ -222,11 +222,11 @@
 "Wheel Step (px)" = "滚轮步进（像素）";
 
 "Wheel Tuning" = "滚轮调校";
-"H.264 · 60 FPS" = "H.264 · 60 FPS";
-"At 60 FPS with reduced send delay and one compatible Receiver, severe or repeated stalls can lower the target from 3 to 1.5 Mbps. Busy video may delay periodic keyframes up to an 8 second interval. Text may soften. Turn off for 3 Mbps and 4 seconds." = "在 60 FPS 下启用低延迟并只连接一台兼容的接收端时，如果发生严重或重复卡顿，目标码率可从 3 Mbps 降至 1.5 Mbps。高负载时，定期关键帧的间隔可延长至 8 秒。文字可能略有模糊。关闭后目标固定为 3 Mbps，间隔为 4 秒。";
+"H.264 · 30/60 FPS" = "H.264 · 30/60 FPS";
+"Choose an average target for 30 or 60 FPS (default 3 Mbps). Turn off Adaptive bitrate to keep this target. At 60 FPS with reduced send delay and one compatible Receiver, adaptation can lower it to 1.5 Mbps and extend the keyframe interval to 8 seconds. Apply and reconnect after changing settings." = "选择 30 或 60 FPS 的平均目标码率（默认 3 Mbps）。关闭自适应码率可保持所选目标。在 60 FPS 下启用低延迟并只连接一台兼容的接收端时，自适应码率最低可降至 1.5 Mbps，关键帧间隔最长可达 8 秒。更改后请应用并重新连接。";
 "Adaptive bitrate" = "自适应码率";
 "Faster downscaling" = "快速缩小";
-"Limit bitrate peaks" = "限制峰值码率";
+"H.264 bitrate" = "H.264 码率";
 "Metal at half scale" = "半分辨率使用 Metal";
 "Native H.264" = "原始分辨率 H.264";
 "Encoding mode" = "编码模式";

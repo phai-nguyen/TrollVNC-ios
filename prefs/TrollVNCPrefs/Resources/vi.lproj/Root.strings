@@ -107,11 +107,11 @@
 "To unblock previously blocked clients, restart the VNC service. The temporary block list is cleared on service restart." = "Khởi động lại dịch vụ VNC để bỏ chặn máy khách. Danh sách chặn tạm thời sẽ được xóa.";
 
 "Reduce H.264 send delay" = "Giảm thời gian chờ gửi H.264";
-"H.264 · 60 FPS" = "H.264 · 60 FPS";
-"At 60 FPS with reduced send delay and one compatible Receiver, severe or repeated stalls can lower the target from 3 to 1.5 Mbps. Busy video may delay periodic keyframes up to an 8 second interval. Text may soften. Turn off for 3 Mbps and 4 seconds." = "Ở 60 FPS, khi bật giảm thời gian chờ và có một Receiver tương thích, nếu gửi rất chậm hoặc chậm nhiều lần, mục tiêu có thể giảm từ 3 xuống 1,5 Mb/s. Khi tải cao, khoảng cách giữa các khung khóa định kỳ có thể tăng đến 8 giây. Chữ có thể mờ hơn. Tắt để giữ mức 3 Mb/s và chu kỳ 4 giây.";
+"H.264 · 30/60 FPS" = "H.264 · 30/60 FPS";
+"Choose an average target for 30 or 60 FPS (default 3 Mbps). Turn off Adaptive bitrate to keep this target. At 60 FPS with reduced send delay and one compatible Receiver, adaptation can lower it to 1.5 Mbps and extend the keyframe interval to 8 seconds. Apply and reconnect after changing settings." = "Chọn bitrate trung bình cho 30 hoặc 60 FPS (mặc định 3 Mbps). Tắt Tự điều chỉnh bitrate để giữ mức đã chọn. Ở 60 FPS, khi bật giảm thời gian chờ gửi và có một Receiver tương thích, máy có thể tự giảm xuống 1,5 Mbps và giãn khoảng cách giữa các khung khóa đến 8 giây. Sau khi đổi, nhấn Áp dụng và kết nối lại.";
 "Adaptive bitrate" = "Tự điều chỉnh bitrate";
 "Faster downscaling" = "Thu nhỏ nhanh";
-"Limit bitrate peaks" = "Giới hạn đỉnh dữ liệu";
+"H.264 bitrate" = "Bitrate H.264";
 "Metal at half scale" = "Dùng Metal ở tỷ lệ 0,5";
 "Native H.264" = "H.264 hình gốc";
 "Encoding mode" = "Chế độ mã hóa";

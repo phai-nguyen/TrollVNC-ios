@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "../src/TV117Rate.h"
+#include "../src/TV126Delivery.h"
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
+#include <random>
 #include <type_traits>
 
 // The old policy ignored a long return after a large write if the
@@ -57,7 +60,99 @@ static void testBursts() {
     assert(!tv120KeyDue(rate,2*sec,sec,4,true,false,0));
 }
 
+static void testPresets() {
+    for (double invalid : {-1., 0., 4., 5.1, 9., 10.5, 1e20})
+        assert(tv127SelectedRate(invalid) == TV117FullRate);
+    for (unsigned mbps : {3U, 5U, 10U}) {
+        const unsigned target = tv127SelectedRate(mbps);
+        assert(target == mbps * 1000000U);
+        TV117Rate s{};
+        TV126Delivery feedback{};
+        uint64_t now = 1000;
+        assert(tv117Observe(s,true,now,6000,1,0,false,target) == target);
+        unsigned seq = 0;
+        const unsigned ten[] = {7500000,5500000,4000000,3000000};
+        const unsigned five[] = {3750000,3000000};
+        while (s.bps > TV117FullRate) {
+            constexpr uint64_t ms = 1000000ULL;
+            now += 1100;
+            tv126Observe(&feedback,true,++seq,now*ms,145*ms,119000,false);
+            const auto signal = tv126Take(&feedback,now*ms);
+            assert(tv126Current(&signal,now*ms,s.changedMs));
+            assert(seq <= (mbps == 10 ? 4U : 2U));
+            const unsigned next = mbps == 10 ? ten[seq-1] : five[seq-1];
+            assert(tv117Observe(s,true,now,7000,1,1,true,target) == next);
+            assert(tv117Observe(s,true,now+200,7000,1,1,true,target) == next);
+        }
+        assert(seq == (mbps == 10 ? 4U : mbps == 5 ? 2U : 0U));
+        for (unsigned i = 0; i < 12; ++i)
+            tv117Observe(s,true,now+=1100,6000,1,1,true,target);
+        assert(s.bps == TV117Floor);
+        for (unsigned i = 0; i < 3000; ++i) {
+            const unsigned before = s.bps;
+            tv117Observe(s,true,now+=17,6000,1,1,false,target);
+            assert(s.bps >= before && s.bps <= target);
+            assert(s.bps - before <= (before < TV117FullRate ? 250000U : 500000U));
+        }
+        assert(s.bps == target);
+        // A 3.75 Mbps target must recover to exactly 5, never 5.25.
+        if (mbps == 5) {
+            assert(tv117Observe(s,true,now+=1000,6000,1,0,true,target) == 3750000);
+            for (unsigned i = 0; i < 420; ++i)
+                assert(tv117Observe(s,true,now+=17,6000,1,0,false,target) <= target);
+            assert(s.bps == target);
+        }
+        std::mt19937 rng(6707);
+        for (int i = 0; i < 100000; ++i) {
+            now += 10 + rng()%90;
+            const bool on = (i%401) != 0;
+            const unsigned bytes = 2000 + rng()%140000, write = rng()%55, wait = rng()%105;
+            const unsigned value = tv117Observe(s,on,now,bytes,write,wait,rng()%160==0,target);
+            assert(value >= TV117Floor && value <= target && value%250000 == 0);
+            if (!on) assert(value == target);
+        }
+    }
+    puts("PASS 300000 updates, 3/5/10 Mbps, feedback, cooldown, recovery and manual mode");
+}
+
+static void testSustainedPressure() {
+    TV117Rate s{};
+    s.bps = 7500000;
+    auto interval = [&](bool on, unsigned captured, unsigned sent, unsigned full,
+                        unsigned encodeMs, unsigned gapMs) {
+        return tv127Pressure(s,on,1000000000ULL,2.,captured,sent,full,
+                             sent * 1000000ULL * encodeMs,gapMs * 1000000ULL);
+    };
+    assert(!interval(true,120,94,90,6,30));
+    assert(s.pressureWindows == 1);
+    // A single congested interval holds recovery but cannot reduce the rate.
+    for (unsigned i = 0; i < 120; ++i)
+        assert(tv117Observe(s,true,3000+i*17,15000,1,10,false,10000000) == 7500000);
+    assert(!interval(true,120,118,90,6,30));  // sending at capture speed
+    assert(!s.pressureWindows);
+    assert(!interval(true,120,94,90,6,30));
+    assert(!interval(false,120,94,90,6,30));  // opt-out
+    assert(!interval(true,120,94,40,6,30));   // no persistent backlog
+    assert(!interval(true,50,35,35,6,30));    // low capture FPS
+    assert(!interval(true,120,94,90,19,30));  // encoder is slow
+    assert(!interval(true,120,94,90,6,300));  // idle pause
+    assert(!s.pressureWindows);
+    assert(!interval(true,120,94,90,6,30));
+    const bool signal = interval(true,120,94,90,6,30);
+    assert(signal && !s.pressureWindows);
+    assert(tv117Observe(s,true,5100,15000,1,10,signal,10000000) == 5500000);
+    assert(!interval(true,120,94,90,6,30));   // stale interval
+    assert(!s.pressureWindows);
+    s = {};
+    s.bps = TV117FullRate;
+    for (int i = 0; i < 4; ++i) assert(!interval(true,120,94,90,6,30));
+    assert(!s.pressureWindows);
+    puts("PASS sustained ACK pressure, idle, slow encode, legacy 3 Mbps and stale samples");
+}
+
 int main() {
+    testPresets();
+    testSustainedPressure();
     testBursts();
     static_assert(std::is_trivial<TV117Rate>::value, "allocated inside a zero-filled client");
     TV117Rate s = {};
