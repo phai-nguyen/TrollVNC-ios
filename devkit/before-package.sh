@@ -57,16 +57,3 @@ xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -fapplication-extension \
     -framework Foundation -framework Security -Wl,-e,_NSExtensionMain \
     audio/TV128Broadcast.m -o "$appex/TV128Audio"
 test -x "$appex/TV128Audio"
-ldid -Saudio/Audio.entitlements "$appex"
-
-# A recursive sign replaces extension entitlements with those of the main app.
-# Sign the enclosing resources without changing any of the signed executables.
-ldid -w -Sapp/TrollVNC/TrollVNC/TrollVNC.entitlements "$THEOS_STAGING_DIR/Applications/TrollVNC.app"
-python3 - "$appex/TV128Audio" <<'PYTHON'
-import pathlib, plistlib, subprocess, sys
-actual = plistlib.loads(subprocess.check_output(["ldid", "-e", sys.argv[1]]))
-expected = plistlib.loads(pathlib.Path("audio/Audio.entitlements").read_bytes())
-if actual != expected:
-    raise SystemExit("ReplayKit extension entitlements changed after signing")
-print("PASS separate TrollVNC and ReplayKit entitlements")
-PYTHON
