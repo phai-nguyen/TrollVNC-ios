@@ -36,6 +36,16 @@ jobs:
             -o out/TaskProcess.o
           file out/TaskProcess.o | grep 'Mach-O 64-bit arm64'
           grep -q TRTask out/TrollVNC-Swift.h
+          resource="$RUNNER_TEMP/toolchain/linux/iphone/lib/swift"
+          if test -f "$resource/iphoneos/libswiftCompatibility56.a"; then
+            cp "$resource/iphoneos/libswiftCompatibility56.a" out/
+          fi
+          # Also verify that the iOS 15.6 target links against its system Swift runtime.
+          "$swiftc" -resource-dir "$resource" -target arm64-apple-ios15.6 -sdk "$PWD/sdks/iPhoneOS16.5.sdk" \
+            -parse-as-library -swift-version 5 -module-name TrollVNC -O \
+            -emit-objc-header-path out/TrollVNC156-Swift.h -c app/TrollVNC/TrollVNC/TaskProcess+ObjC.swift \
+            -o out/TaskProcess156.o
+          file out/TaskProcess156.o | grep 'Mach-O 64-bit arm64'
           sha256sum out/*
       - uses: actions/upload-artifact@v4
         with:
