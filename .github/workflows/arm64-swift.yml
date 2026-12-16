@@ -1,0 +1,45 @@
+name: Cross-compile TrollVNC Swift for iOS
+on:
+  push:
+    branches: [ci/v10.28-arm64]
+permissions:
+  contents: read
+jobs:
+  swift:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: theos/sdks
+          ref: 0222fd5413cf4b9af096f37b4621afa2688572f7
+          sparse-checkout: iPhoneOS16.5.sdk
+          path: sdks
+          persist-credentials: false
+      - name: Build the unchanged Swift process wrapper for ARM64
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/toolchain" out
+          curl -fsSL --retry 3 --max-time 300 \
+            https://github.com/kabiroberai/swift-toolchain-linux/releases/download/v2.3.0/swift-5.8-ubuntu20.04.tar.xz \
+            -o "$RUNNER_TEMP/swift.tar.xz"
+          tar -xJf "$RUNNER_TEMP/swift.tar.xz" -C "$RUNNER_TEMP/toolchain"
+          swiftc="$RUNNER_TEMP/toolchain/linux/iphone/bin/swiftc"
+          "$swiftc" --version
+          "$swiftc" -target arm64-apple-ios15.0 -sdk "$PWD/sdks/iPhoneOS16.5.sdk" \
+            -parse-as-library -swift-version 5 -module-name TrollVNC -O \
+            -emit-objc-header-path out/TrollVNC-Swift.h -c app/TrollVNC/TrollVNC/TaskProcess+ObjC.swift \
+            -o out/TaskProcess.o
+          file out/TaskProcess.o | grep 'Mach-O 64-bit arm64'
+          grep -q TRTask out/TrollVNC-Swift.h
+          sha256sum out/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: swift-iphoneos-arm64
+          path: out/
+          retention-days: 2
+          if-no-files-found: error
