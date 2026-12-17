@@ -79,10 +79,14 @@ def verify(path):
     with zipfile.ZipFile(path) as archive:
         if len(archive.namelist()) != len(set(archive.namelist())):
             raise ValueError("Duplicate archive entries")
-        errors = verify_bundle(archive, app) | verify_bundle(archive, app + 'PlugIns/TV128Audio.appex/')
+        errors = verify_bundle(archive, app)
+        if any("TV128Audio.appex" in name for name in archive.namelist()):
+            raise ValueError("Unexpected legacy broadcast extension")
+        if plistlib.loads(archive.read(app+'Info.plist'))['CFBundleShortVersionString'] != "10.29":
+            raise ValueError("Wrong Server version")
     if errors:
         raise SystemExit("Resource seal mismatch:\n" + "\n".join(sorted(errors)))
-    print("PASS final TrollVNC and ReplayKit Info.plist and resource seals")
+    print("PASS final TrollVNC V10.29 Info.plist and resource seals")
 
 
 if __name__ == '__main__':

@@ -42,7 +42,7 @@
 #ifdef THEBOOTSTRAP
 #import "GitHubReleaseUpdater.h"
 #import "Control.h"
-#import "../../../audio/TV128Panel.inc"
+#import "../../../audio/TV129Panel.inc"
 
 static NSString *TVNCReadApplyStatus(void) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -384,7 +384,7 @@ NS_INLINE BOOL TVNCIsValidBindHostLiteral(NSString *host) {
 
 #ifdef THEBOOTSTRAP
 - (void)showAudio {
-    [self.navigationController pushViewController:[TV128Panel new] animated:YES];
+    [self.navigationController pushViewController:[TV129Panel new] animated:YES];
 }
 #endif
 
@@ -415,7 +415,7 @@ NS_INLINE BOOL TVNCIsValidBindHostLiteral(NSString *host) {
             stringWithFormat:NSLocalizedStringFromTableInBundle(@"TrollVNC (%@) v%@", @"Localizable", self.bundle, nil),
                              packageScheme, versionString];
 #ifdef THEBOOTSTRAP
-        footerText = [footerText stringByAppendingString:@" · V10.28 RFB/H.264"];
+        footerText = [footerText stringByAppendingString:@" · V10.29 RFB/H.264"];
 #endif
         _defaultFooterText = footerText;
     }

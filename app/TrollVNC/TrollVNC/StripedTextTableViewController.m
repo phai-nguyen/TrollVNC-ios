@@ -132,10 +132,12 @@
     if (!textHandler) {
         return;
     }
+    BOOL partialHead = NO;
     if (self.reversed) {
         unsigned long long seekOffset = 0;
         [textHandler seekToEndReturningOffset:&seekOffset error:nil];
         if (seekOffset > 1024 * 1024) {
+            partialHead = YES;
             [textHandler seekToOffset:seekOffset - 1024 * 1024 error:nil];
         } else {
             [textHandler seekToOffset:0 error:nil];
@@ -145,6 +147,13 @@
     [textHandler closeFile];
     if (!dataPart) {
         return;
+    }
+    // A one-MiB window can start inside a multi-byte Vietnamese character.
+    if (partialHead && dataPart.length) {
+        const uint8_t *bytes = dataPart.bytes;
+        NSUInteger skip = 0;
+        while (skip < dataPart.length && skip < 3 && (bytes[skip] & 0xC0) == 0x80) skip++;
+        if (skip) dataPart = [dataPart subdataWithRange:NSMakeRange(skip, dataPart.length - skip)];
     }
     NSString *stringPart = [[NSString alloc] initWithData:dataPart encoding:NSUTF8StringEncoding];
     if (!stringPart) {
