@@ -14,6 +14,10 @@ typedef struct {
     uint32_t last;
     unsigned head, pending;
     uint64_t reservedNs[TV122Slots];
+    uint64_t writeNs[TV122Slots]; // before rfbWriteExact, indexed by seq mod 4
+    struct {
+        uint64_t sampleNs, total, pressureNs;
+    } link;
     uint64_t lastExtraNs;
     bool extra, draining, refreshDue;
     uint64_t resumedNs;
@@ -24,10 +28,43 @@ typedef struct {
 static inline void tv121Stop(TV121Push *s) {
     s->running = s->blocked = false;
     tv126Clear(&s->delivery);
+    memset(&s->link, 0, sizeof(s->link));
+    memset(s->writeNs, 0, sizeof(s->writeNs));
     s->head = s->pending = 0;
     s->resumedNs = s->lastExtraNs = 0;
     s->extra = s->draining = s->refreshDue = false;
     // Keep the sequence across resize, Raw, refresh and re-negotiation.
+}
+
+// All samples belong to the matching authenticated TVP1 ACK under updateMutex.
+// Subtract service time before using ACK delay. Never interpret bytes observed
+// right after an ordinary write as congestion. With fixed bitrate, gate only.
+static inline bool tv129Limited(const TV121Push *s, uint64_t now) {
+    return tv126Limited(&s->delivery, now) || tv126Recent(now,s->link.pressureNs,400000000ULL);
+}
+
+static inline bool tv129Feedback(TV121Push *s, bool adaptive, uint32_t seq, uint64_t now,
+                                uint64_t elapsed, uint32_t holdUs, uint64_t writeNs,
+                                uint32_t bytes, uint32_t srtt, uint64_t total) {
+    const bool loss = tv126Recent(now,s->link.sampleNs,500000000ULL) &&
+        total >= s->link.total && total - s->link.total >= 1024;
+    s->link.sampleNs=now;
+    s->link.total=total;
+    if (!s->running || !writeNs || elapsed>now || writeNs<now-elapsed || writeNs>now ||
+        now-writeNs<80000000ULL || now-writeNs>2000000000ULL || !holdUs ||
+        (uint64_t)holdUs*1000ULL>now-writeNs+1000000ULL || bytes<32768 ||
+        (srtt<30 && !loss)) return false;
+    s->link.pressureNs=now;
+    TV126Delivery *d=&s->delivery;
+    if (adaptive && !tv126Recent(now,d->lastSignalNs,1000000000ULL)) {
+        d->lastSignalNs=now;
+        d->queued.sampleNs=now;
+        d->queued.reservedNs=now-elapsed;
+        d->queued.seq=seq;
+        d->queued.holdUs=holdUs;
+        d->queued.tcp=true;
+    }
+    return true;
 }
 
 // A changed frame may wake a stalled subscription once. The oldest frame
@@ -35,7 +72,7 @@ static inline void tv121Stop(TV121Push *s) {
 // No growing credit on an idle screen, congested TCP stream or ACK drought.
 static inline bool tv122Due(const TV121Push *s, uint64_t now) {
     if (!s->running || !s->offered || s->pending != TV121MaxPending ||
-        s->extra || s->draining || tv126Limited(&s->delivery, now)) return false;
+        s->extra || s->draining || tv129Limited(s, now)) return false;
     const uint64_t first = s->reservedNs[s->head];
     const uint64_t last = s->reservedNs[(s->head + s->pending - 1) % TV122Slots];
     return now >= last && last >= first && now-last >= 25000000ULL &&
@@ -65,6 +102,7 @@ static inline bool tv121Reserve(TV121Push *s, bool eligible, bool fullRequest, u
     s->reservedNs[(s->head + s->pending) % TV122Slots] = now;
     ++s->pending;
     ++s->last;
+    s->writeNs[s->last % TV122Slots] = 0;
     return true;
 }
 

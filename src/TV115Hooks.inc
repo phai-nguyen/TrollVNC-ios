@@ -61,7 +61,7 @@ int tv115Consume(rfbClientPtr cl, int eligible) {
         // Only withhold future credits. Never reject an encoded picture.
         if (!tv126Enabled(cl)) tv126Clear(&w->push.delivery);
         w->signal = tv126Take(&w->push.delivery, now);
-        w->pendingLimit = tv126Limited(&w->push.delivery, now) ? 2 : TV121MaxPending;
+        w->pendingLimit = tv129Limited(&w->push, now) ? 2 : TV121MaxPending;
         w->carried = w->depth < w->pendingLimit;
         w->push.blocked = !w->carried;
         return w->carried;
@@ -80,13 +80,14 @@ int tv121Feedback(rfbClientPtr cl, const uint8_t body[11]) {
     const uint64_t now = tv115Now();
     if (!tv121Release(&w->push, seq, now, &elapsed)) return 0;
     const uint32_t holdUs = tv121Read32(body + 7);
-    tv121OnFeedback(cl, seq, elapsed, holdUs, w->push.pending, body[2] != 0);
     tv126Observe(&w->push.delivery, tv126Enabled(cl), seq, now, elapsed, holdUs,
                  body[2] != 0 || w->push.refreshDue);
+    if (body[2] || w->push.refreshDue) w->push.link.pressureNs = 0;
+    tv121OnFeedback(cl, seq, now, elapsed, holdUs, w->push.pending, body[2] != 0);
     // After an extra frame, drain below the normal limit before waking
     // the sender. Keep an explicit refresh even if that ACK is deferred.
     w->push.refreshDue |= body[2] != 0;
-    const unsigned limit = tv126Limited(&w->push.delivery, now) ? 2 : TV121MaxPending;
+    const unsigned limit = tv129Limited(&w->push, now) ? 2 : TV121MaxPending;
     if (w->push.pending >= limit) {
         w->push.blocked = true;
         w->push.resumedNs = 0;

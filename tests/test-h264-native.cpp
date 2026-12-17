@@ -25,8 +25,12 @@ static void testLayout(unsigned sw,unsigned sh,int q) {
 
 static void testAppleDrops() {
     for (int mask=0;mask<128;++mask) {
-        const bool retry=tv124SoftDrop(mask&1,mask&2,mask&4,mask&8,mask&16,mask&32,mask&64);
-        assert(retry == (mask == (1|4|8|16|32)));
+        const bool retry = mask == (1|4|8|16|32);
+        // Dropped, forced IDRs are retried only with ForceKeyFrame still set.
+        for (int force=0;force<2;++force) {
+            const bool allowed=tv129Retry(mask&1,mask&2,force,mask&4,mask&8,mask&16,mask&32,mask&64);
+            assert(allowed == (retry || (force && mask == (1|2|4|8|16|32))));
+        }
     }
     assert(tv124PTS(9001,8)==9);
     assert(tv124PTS(9002,9)==10);

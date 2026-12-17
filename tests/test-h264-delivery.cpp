@@ -94,7 +94,35 @@ static void testRate() {
     assert(tv117Observe(s,false,27000,60000,150,250,true)==TV117FullRate);
     assert(!s.busyMs);
 }
+static void testTcp() {
+    TV121Push p={};
+    p.offered=p.running=true;
+    // A large current send buffer is insufficient, even with a nonzero cumulative counter.
+    assert(!tv129Feedback(&p,true,1,1000*ms,35*ms,4500,0,61389,53,731678));
+    assert(!tv129Feedback(&p,true,2,1100*ms,100*ms,4500,970*ms,0,53,732000)); // stamp predates reserve
+    assert(!tv129Feedback(&p,true,3,1200*ms,120*ms,4500,1175*ms,98304,53,732000)); // slow encoder
+    assert(!tv129Feedback(&p,true,4,1300*ms,110*ms,4500,1200*ms,0,53,732000)); // no backlog
+    assert(!tv129Feedback(&p,true,5,1400*ms,110*ms,4500,1300*ms,98304,6,732000)); // no corroboration
+    assert(tv129Feedback(&p,true,6,1500*ms,110*ms,4500,1400*ms,98304,6,733448));
+    assert(tv129Limited(&p,1501*ms));
+    TV126Signal signal=tv126Take(&p.delivery,1501*ms);
+    assert(signal.seq==6 && signal.tcp && tv126Current(&signal,1501*ms,0));
+    assert(!tv126Current(&signal,1501*ms,1450));
+    assert(tv129Feedback(&p,true,7,1510*ms,120*ms,8800,1410*ms,70000,53,733448));
+    assert(!tv126Take(&p.delivery,1511*ms).sampleNs); // one burst, one rate decision
+    assert(!tv129Limited(&p,2200*ms));
+    assert(!tv129Feedback(&p,true,8,2250*ms,120*ms,4700,2150*ms,98304,6,100)); // reset counter
+    assert(tv129Feedback(&p,false,9,2800*ms,120*ms,4700,2700*ms,98304,53,100));
+    assert(tv129Limited(&p,2801*ms) && !tv126Take(&p.delivery,2801*ms).sampleNs); // fixed rate
+    p.pending=3;
+    p.reservedNs[0]=2710*ms;
+    p.reservedNs[2]=2760*ms;
+    assert(!tv122Due(&p,2801*ms));
+    tv121Stop(&p);
+    assert(!tv129Limited(&p,2801*ms) && !p.link.sampleNs);
+}
 int main() {
+    testTcp();
     testSamples();
     testValidation();
     testRate();

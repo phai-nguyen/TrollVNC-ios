@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 #include <stdint.h>
+#include <atomic>
+
+// Only the main queue owns the pixels. The writer posts one wake after it
+// drops sendMutex, never a client pointer. A timer handles a missed unlock.
+struct TV129Wake {
+    std::atomic<bool> wanted{false}, queued{false};
+    void request() { wanted.store(true); }
+    void cancel() { wanted.store(false); }
+    bool take() { return wanted.exchange(false) && !queued.exchange(true); }
+    void arrived() { queued.store(false); }
+};
 
 // Main queue only. The pixels stay in the existing back buffer. A retry never
 // owns a pointer to a client or to pixels, and can only publish the latest offer.

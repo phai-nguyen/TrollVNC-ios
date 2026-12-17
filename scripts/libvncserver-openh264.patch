@@ -1,9 +1,10 @@
 --- a/src/libvncserver/main.c
 +++ b/src/libvncserver/main.c
-@@ -451,6 +451,16 @@ void rfbMarkRectAsModified(rfbScreenInfoPtr screen,int x1,int y1,int x2,int y2)
+@@ -451,6 +451,17 @@ void rfbMarkRectAsModified(rfbScreenInfoPtr screen,int x1,int y1,int x2,int y2)
 
  #if defined(LIBVNCSERVER_HAVE_LIBPTHREAD) || defined(LIBVNCSERVER_HAVE_WIN32THREADS)
 
++extern void tv129SenderReady(void);
 +extern int tv111H264Defer(rfbClientPtr cl);
 +extern void tv111SenderTiming(rfbClientPtr cl, uint64_t deferNs, uint64_t lockNs);
 +
@@ -17,7 +18,7 @@
  static THREAD_ROUTINE_RETURN_TYPE
  clientOutput(void *data)
  {
-@@ -493,7 +503,12 @@ clientOutput(void *data)
+@@ -493,7 +504,12 @@ clientOutput(void *data)
          
          /* OK, now, to save bandwidth, wait a little while for more
             updates to come along. */
@@ -31,7 +32,7 @@
 
          /* Now, get the region we're going to update, and remove
             it from cl->modifiedRegion _before_ we send the update.
-@@ -505,7 +520,10 @@ clientOutput(void *data)
+@@ -505,7 +521,11 @@ clientOutput(void *data)
 
          /* Now actually send the update. */
  	rfbIncrClientRef(cl);
@@ -41,6 +42,7 @@
 +            tv111SenderTiming(cl, deferred, tv111Now() - lockStart);
          rfbSendFramebufferUpdate(cl, updateRegion);
          UNLOCK(cl->sendMutex);
++        if (h264) tv129SenderReady();
  	rfbDecrClientRef(cl);
 --- a/src/libvncserver/rfbserver.c
 +++ b/src/libvncserver/rfbserver.c

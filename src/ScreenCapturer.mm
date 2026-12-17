@@ -45,6 +45,7 @@ void CARenderServerRenderDisplay(kern_return_t a, CFStringRef b, IOSurfaceRef su
 
 #if defined(TV106_RFB_H264)
 extern bool tv122DirectCapture(void);
+extern void tv129CaptureTick(void);
 #endif
 
 @implementation ScreenCapturer {
@@ -439,6 +440,7 @@ static CFIndex sDirtyFrameCount = 0;
 
     // Update the screen contents into our IOSurface
 #if defined(TV106_RFB_H264)
+    tv129CaptureTick();
     const uint64_t sourceStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 #endif
     BOOL displayChanged = [self updateDisplay:link];

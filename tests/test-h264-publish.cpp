@@ -5,6 +5,17 @@
 #include <cstdio>
 
 int main() {
+    TV129Wake wake;
+    assert(!wake.take());
+    wake.request();
+    assert(wake.take());
+    wake.request();
+    assert(!wake.take()); // A queued wake already covers the new offer.
+    wake.arrived();
+    assert(!wake.take());
+    wake.request();
+    wake.cancel();
+    assert(!wake.take());
     TV114Publish slot;
     assert(!slot.valid(1) && slot.retry() == 0);
     unsigned latest = 0, published = 0, timers = 0, replaced = 0;

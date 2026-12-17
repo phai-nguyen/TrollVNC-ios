@@ -9,6 +9,7 @@
 typedef struct {
     uint64_t sampleNs, reservedNs;
     uint32_t seq, holdUs;
+    bool tcp;
 } TV126Signal;
 typedef struct {
     uint64_t moderateNs, pressureNs, lastSignalNs;
@@ -51,11 +52,12 @@ static inline void tv126Observe(TV126Delivery *d, bool enabled, uint32_t seq,
     d->queued.reservedNs = now - elapsedNs;
     d->queued.seq = seq;
     d->queued.holdUs = holdUs;
+    d->queued.tcp = false;
 }
 
 // Copy under updateMutex. Only the writer can mutate the encoder.
 static inline TV126Signal tv126Take(TV126Delivery *d, uint64_t now) {
-    TV126Signal result = {0, 0, 0, 0};
+    TV126Signal result = {0, 0, 0, 0, false};
     if (tv126Recent(now, d->queued.sampleNs, 600000000ULL)) result = d->queued;
     d->queued.sampleNs = 0;
     return result;

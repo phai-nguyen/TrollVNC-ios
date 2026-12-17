@@ -31,11 +31,12 @@ static inline bool tv123LowLatency(int mode,bool full,bool single,bool failed,bo
     return mode==TV123Apple && full && single && !failed && (direct || active);
 }
 
-// Only an explicit drop of a non-key frame without output is recoverable.
-// A missing callback, a codec error or malformed data still takes the hard fallback.
-static inline bool tv124SoftDrop(bool apple, bool key, bool completed, bool callback,
-                                 bool statusOK, bool dropped, bool sample) {
-    return apple && !key && completed && callback && statusOK && dropped && !sample;
+// An explicit drop with no output did not send an incomplete reference.
+// A key retry must retain the original force-IDR request. A malformed
+// sample, missing callback, VT error or non-IDR result still fails closed.
+static inline bool tv129Retry(bool apple, bool key, bool force, bool completed, bool callback,
+                              bool statusOK, bool dropped, bool sample) {
+    return apple && (!key || force) && completed && callback && statusOK && dropped && !sample;
 }
 
 static inline uint64_t tv124PTS(uint64_t nowNs, uint64_t lastUs) {

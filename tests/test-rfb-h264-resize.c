@@ -37,9 +37,9 @@ static void tv119OnMarker(rfbClientPtr cl, uint32_t value) {
     marker=value;
 }
 static unsigned acknowledgments, refreshes;
-static void tv121OnFeedback(rfbClientPtr cl, uint32_t seq, uint64_t ns, uint32_t holdUs,
+static void tv121OnFeedback(rfbClientPtr cl, uint32_t seq, uint64_t now, uint64_t ns, uint32_t holdUs,
                             unsigned pending, bool refresh) {
-    assert(cl && seq && ns && (holdUs == 0x010203u || holdUs == 262495u || holdUs == 4391u) && pending < TV122Slots);
+    assert(cl && seq && now && ns && (holdUs == 0x010203u || holdUs == 262495u || holdUs == 4391u) && pending < TV122Slots);
     ++acknowledgments;
     if (refresh) ++refreshes;
 }
@@ -55,6 +55,8 @@ int tv111H264Defer(rfbClientPtr client) {
     (void)client;
     return -1;
 }
+
+void tv129SenderReady(void) {}
 
 void tv111SenderTiming(rfbClientPtr client, uint64_t deferNs, uint64_t lockNs) {
     (void)client;
