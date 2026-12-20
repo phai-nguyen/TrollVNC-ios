@@ -178,8 +178,13 @@ jobs:
       - name: Start CoreSimulator while preparing Theos
         if: matrix.scheme == 'bootstrap' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || !inputs.is_managed)
         run: |
-          # This probe is advisory. The platform check below still runs in full.
-          nohup xcrun simctl list runtimes </dev/null >"$RUNNER_TEMP/tv-sim-warmup.log" 2>&1 &
+          # Publish the inventory atomically, and only after simctl succeeds.
+          nohup bash -e -c '
+            xcrun simctl list runtimes
+            echo "CoreSimulator inventory took ${SECONDS}s"
+            mv "$RUNNER_TEMP/tv-runtimes.tmp" "$RUNNER_TEMP/tv-runtimes.ready"
+          ' </dev/null >"$RUNNER_TEMP/tv-runtimes.tmp" 2>"$RUNNER_TEMP/tv-simctl.err" &
+          echo "TV_RUNTIME_PID=$!" >> "$GITHUB_ENV"
 
       - name: Compile the embedded Metal kernel for iOS
         run: |
@@ -287,7 +292,18 @@ jobs:
           set -o pipefail
           {
             xcrun --sdk iphoneos --show-sdk-version
-            xcrun simctl list runtimes
+            inventory="$RUNNER_TEMP/tv-runtimes.ready"
+            # Bound the join and fall back to the original foreground command.
+            while [[ -n "${TV_RUNTIME_PID:-}" && ! -s "$inventory" && "$SECONDS" -lt 90 ]] && kill -0 "$TV_RUNTIME_PID" 2>/dev/null; do
+              sleep 0.5
+            done
+            if [[ -s "$inventory" ]] && grep -q '== Runtimes ==' "$inventory"; then
+              echo "Reused parallel runtime inventory after ${SECONDS}s in this step"
+              cat "$inventory"
+            else
+              echo "No complete inventory, querying CoreSimulator directly"
+              xcrun simctl list runtimes
+            fi
             if ! xcrun simctl list runtimes available | grep -F 'com.apple.CoreSimulator.SimRuntime.iOS-18-5'; then
               xcodebuild -downloadPlatform iOS -buildVersion 18.5
             fi
