@@ -382,6 +382,7 @@ jobs:
             mkdir -p "$out/release"
             cp -p "$cache/generate-output-file-map" "$cache/parse-swiftc-output" "$out/release/"
             cp -p "$cache/theos_build_commit" "$out/"
+            echo "TV_SWIFT_STAGED=1" >> "$GITHUB_ENV"
           else
             echo "Incomplete Swift cache, leaving bootstrap to Theos"
           fi
@@ -391,6 +392,7 @@ jobs:
         run: |
           source devkit/${{ matrix.scheme }}.sh
           FINALPACKAGE=1 gmake TARGET_XCPRETTY= clean package 2>&1 | tee diagnostics/build.log
+          echo "- Dựng và đóng gói bằng Theos · ${SECONDS} giây" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify TIPA archive
         if: matrix.scheme == 'bootstrap'
@@ -410,6 +412,14 @@ jobs:
             shasum -a 256 "$tipa"
             ls -lh "$tipa"
           } 2>&1 | tee diagnostics/tipa-validation.log
+          if [[ "${TV_SWIFT_STAGED:-0}" == 1 ]]; then
+            note="đã khôi phục đủ tệp"
+          elif [[ "${{ steps.tv-swift.outcome }}" == skipped ]]; then
+            note="đã tắt"
+          else
+            note="không khôi phục được bộ công cụ đầy đủ"
+          fi
+          echo "- Cache công cụ Swift · $note" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Collect Swift tools after TIPA validation
         continue-on-error: true
