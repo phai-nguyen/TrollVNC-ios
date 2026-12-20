@@ -346,6 +346,46 @@ jobs:
           bash scripts/build-vnc-openh264.sh
           echo "TV106_VNCSERVER_ARCHIVE=$GITHUB_WORKSPACE/build-vnc-openh264/libvncserver.a" >> "$GITHUB_ENV"
 
+      - name: Identify Theos Swift tools for bootstrap builds
+        continue-on-error: true
+        if: github.ref == 'refs/heads/main' && matrix.scheme == 'bootstrap' && (github.event_name == 'push' || !inputs.is_managed) && vars.DISABLE_SWIFT_TOOLS_CACHE != 'true'
+        id: tv-swift
+        run: |
+          set -euo pipefail
+          tools=theos-roothide/vendor/swift-support
+          swift_rev="$(git -C "$tools" rev-parse HEAD)"
+          theos_rev="$(git -C theos-roothide rev-parse HEAD)"
+          swift_id="$(swift --version)"
+          xcode_id="$(xcodebuild -version)"
+          sig="$(printf '%s\n' "$theos_rev" "$swift_rev" "$swift_id" "$xcode_id" | shasum -a 256 | cut -d' ' -f1)"
+          echo "key=tv-swift-tools-v1-${{ runner.os }}-${{ runner.arch }}-$sig" >> "$GITHUB_OUTPUT"
+
+      - name: Restore only the two Swift support tools and the Theos marker
+        continue-on-error: true
+        if: steps.tv-swift.outputs.key != ''
+        id: tv-restore
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            .ci-swift-tools/theos_build_commit
+            .ci-swift-tools/generate-output-file-map
+            .ci-swift-tools/parse-swiftc-output
+          key: ${{ steps.tv-swift.outputs.key }}
+
+      - name: Stage a complete exact hit before Theos validates its marker
+        if: steps.tv-restore.outputs.cache-hit == 'true'
+        run: |
+          set -euo pipefail
+          cache=.ci-swift-tools
+          out=theos-roothide/vendor/swift-support/.theos_build
+          if [[ -s "$cache/theos_build_commit" && -x "$cache/generate-output-file-map" && -x "$cache/parse-swiftc-output" ]]; then
+            mkdir -p "$out/release"
+            cp -p "$cache/generate-output-file-map" "$cache/parse-swiftc-output" "$out/release/"
+            cp -p "$cache/theos_build_commit" "$out/"
+          else
+            echo "Incomplete Swift cache, leaving bootstrap to Theos"
+          fi
+
       - name: Build package (${{ matrix.scheme }})
         timeout-minutes: 45
         run: |
@@ -370,6 +410,30 @@ jobs:
             shasum -a 256 "$tipa"
             ls -lh "$tipa"
           } 2>&1 | tee diagnostics/tipa-validation.log
+
+      - name: Collect Swift tools after TIPA validation
+        continue-on-error: true
+        id: tv-collect
+        if: steps.tv-swift.outputs.key != '' && steps.tv-restore.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          out=theos-roothide/vendor/swift-support/.theos_build
+          if [[ -s "$out/theos_build_commit" && -x "$out/release/generate-output-file-map" && -x "$out/release/parse-swiftc-output" ]]; then
+            mkdir -p .ci-swift-tools
+            cp -p "$out/theos_build_commit" "$out/release/generate-output-file-map" "$out/release/parse-swiftc-output" .ci-swift-tools/
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save verified Swift tool cache
+        continue-on-error: true
+        if: steps.tv-collect.outputs.ready == 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            .ci-swift-tools/theos_build_commit
+            .ci-swift-tools/generate-output-file-map
+            .ci-swift-tools/parse-swiftc-output
+          key: ${{ steps.tv-swift.outputs.key }}
 
       - name: Prepare artifacts
         run: |
