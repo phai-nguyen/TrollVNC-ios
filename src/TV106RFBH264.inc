@@ -94,7 +94,7 @@ static void tv123LogEncoder(VTCompressionSessionRef session, bool appleLL) {
             }
         }
     }
-    TVLog(@"V10.29.1 RFB50 phase=encoderID appleLL=%d status=%d id=%@ hardware=%s",
+    TVLog(@"V10.29.2 RFB50 phase=encoderID appleLL=%d status=%d id=%@ hardware=%s",
           (int)appleLL,(int)status,actual ? (__bridge id)actual : @"unknown",hw);
     if (entries) CFRelease(entries);
     if (actual) CFRelease(actual);
@@ -114,7 +114,7 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, 
         CFStringRef candidate = NULL;
         const OSStatus probe = VTCopySupportedPropertyDictionaryForEncoder(evenWidth,evenHeight,
             kCMVideoCodecType_H264,(__bridge CFDictionaryRef)spec,&candidate,NULL);
-        TVLog(@"V10.29.1 RFB50 phase=appleProbe size=%dx%d status=%d id=%@",
+        TVLog(@"V10.29.2 RFB50 phase=appleProbe size=%dx%d status=%d id=%@",
             evenWidth,evenHeight,(int)probe,candidate ? (__bridge NSString *)candidate : @"unknown");
         if (candidate) CFRelease(candidate);
         // Some systems omit capability information. Creation and IDR decide.
@@ -143,7 +143,7 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, 
     if (code == noErr) code = VTSessionSetProperties(state->encoder, (__bridge CFDictionaryRef)settings);
     const OSStatus settingsStatus = code;
     if (code == noErr) code = VTCompressionSessionPrepareToEncodeFrames(state->encoder);
-    TVLog(@"V10.29.1 RFB50 phase=encoderCreate requested=%d appleLL=%d size=%dx%d create=%d settingsOrEarlier=%d final=%d",
+    TVLog(@"V10.29.2 RFB50 phase=encoderCreate requested=%d appleLL=%d size=%dx%d create=%d settingsOrEarlier=%d final=%d",
         gNativeMode,(int)appleLL,evenWidth,evenHeight,(int)createStatus,(int)settingsStatus,(int)code);
     if (code != noErr) {
         tv106ResetEncoder(state);
@@ -246,7 +246,7 @@ static NSData *tv106Encode(TV106Encoder *state, CVPixelBufferRef direct, const c
             return nil;
         }
         if (code != noErr || !output.length || (key && !outputIDR)) {
-            TVLog(@"V10.29.1 RFB50 phase=encoderError appleLL=%d status=%d output=%d flags=%u key=%d idr=%d",
+            TVLog(@"V10.29.2 RFB50 phase=encoderError appleLL=%d status=%d output=%d flags=%u key=%d idr=%d",
                   (int)appleLL,(int)code,(int)outputStatus,outputFlags,(int)key,(int)outputIDR);
             return nil;
         }
@@ -261,7 +261,7 @@ static NSData *tv106Encode(TV106Encoder *state, CVPixelBufferRef direct, const c
         const uint8_t *nal=NULL;
         while (tv101ReadNAL((const uint8_t *)bytes.bytes,bytes.length,&offset,&nal,&n)==1) {
             if ((nal[0]&31)==7 && n>=4) {
-                TVLog(@"V10.29.1 RFB50 phase=firstIDR appleLL=%d direct=%d profileIDC=%u constraints=%u levelIDC=%u",
+                TVLog(@"V10.29.2 RFB50 phase=firstIDR appleLL=%d direct=%d profileIDC=%u constraints=%u levelIDC=%u",
                     (int)appleLL,(int)(direct!=NULL),(unsigned)nal[1],(unsigned)nal[2],(unsigned)nal[3]);
                 break;
             }

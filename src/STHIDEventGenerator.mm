@@ -27,6 +27,7 @@
 #import "IOKitSPI.h"
 #import "Logging.h"
 #import "STHIDEventGenerator.h"
+#import "TVMT1.h"
 #import "UIScreen+Private.h"
 
 static const NSTimeInterval fingerLiftDelay = 0.05;
@@ -561,6 +562,50 @@ static void _sendHIDEvent(IOHIDEventRef eventRef, dispatch_queue_t queue) {
             CFRelease(strongEvent);
         });
     }
+}
+
+// Deliver a single hand snapshot. Lifting a finger must not renumber
+// its neighbours, nor dispatch a lift for any contacts still held down.
+- (void)sendContactPoints:(const CGPoint *)points phases:(const TVMTPhase *)phases {
+    IOHIDDigitizerEventMask masks[TVMTCount]={}, parent=0;
+    bool active=false;
+    for (int i=0;i<TVMTCount;i++) {
+        switch (phases[i]) {
+            case TVMTNone: continue;
+            case TVMTStill: active=true; break;
+            case TVMTMove: active=true; masks[i]=kIOHIDDigitizerEventPosition|kIOHIDDigitizerEventAttribute; break;
+            case TVMTBegin:
+            case TVMTEnd:
+            case TVMTCancel:
+                if (phases[i]==TVMTBegin) active=true;
+                masks[i]=kIOHIDDigitizerEventTouch|kIOHIDDigitizerEventRange|kIOHIDDigitizerEventIdentity;
+                if (phases[i]==TVMTCancel) masks[i]|=kIOHIDDigitizerEventCancel;
+                break;
+        }
+        parent|=masks[i];
+    }
+    if (!parent || _physicalScreenSize.width<=0 || _physicalScreenSize.height<=0) return;
+    const uint64_t now=mach_absolute_time();
+    IOHIDEventRef hand=IOHIDEventCreateDigitizerEvent(kCFAllocatorDefault,now,kIOHIDDigitizerTransducerTypeHand,
+        0,0,parent,0,0,0,0,0,0,0,active,kIOHIDEventOptionNone);
+    if (!hand) return;
+    IOHIDEventSetIntegerValue(hand,kIOHIDEventFieldIsBuiltIn,1);
+    IOHIDEventSetIntegerValue(hand,kIOHIDEventFieldDigitizerIsDisplayIntegrated,1);
+    for (int i=0;i<TVMTCount;i++) {
+        if (phases[i]==TVMTNone) continue;
+        const bool down=phases[i]!=TVMTEnd && phases[i]!=TVMTCancel;
+        int finger=fingerIdentifiers[i];
+        IOHIDEventRef child=IOHIDEventCreateDigitizerFingerEvent(kCFAllocatorDefault,now,finger,finger,masks[i],
+            points[i].x/_physicalScreenSize.width,points[i].y/_physicalScreenSize.height,0,
+            defaultPathPressure,90.0,down,down,kIOHIDEventOptionNone);
+        if (!child) { CFRelease(hand); return; }
+        IOHIDEventSetFloatValue(child,kIOHIDEventFieldDigitizerMinorRadius,down?defaultMajorRadius:0);
+        IOHIDEventSetFloatValue(child,kIOHIDEventFieldDigitizerMajorRadius,down?defaultMajorRadius:0);
+        IOHIDEventAppendEvent(hand,child,0);
+        CFRelease(child);
+    }
+    _sendHIDEvent(hand,_hidEventQueue);
+    CFRelease(hand);
 }
 
 - (void)_updateTouchPoints:(CGPoint *)points count:(NSUInteger)count {

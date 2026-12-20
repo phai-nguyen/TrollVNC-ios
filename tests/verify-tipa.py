@@ -82,11 +82,11 @@ def verify(path):
         errors = verify_bundle(archive, app)
         if any("TV128Audio.appex" in name for name in archive.namelist()):
             raise ValueError("Unexpected legacy broadcast extension")
-        if plistlib.loads(archive.read(app+'Info.plist'))['CFBundleShortVersionString'] != "10.29.1":
+        if plistlib.loads(archive.read(app+'Info.plist'))['CFBundleShortVersionString'] != "10.29.2":
             raise ValueError("Wrong Server version")
     if errors:
         raise SystemExit("Resource seal mismatch:\n" + "\n".join(sorted(errors)))
-    print("PASS final TrollVNC V10.29.1 Info.plist and resource seals")
+    print("PASS final TrollVNC V10.29.2 Info.plist and resource seals")
 
 
 if __name__ == '__main__':

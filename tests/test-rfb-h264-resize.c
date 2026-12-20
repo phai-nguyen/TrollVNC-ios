@@ -11,6 +11,16 @@
 #include "../src/TV115Window.h"
 #include <stdio.h>
 
+#define TVMT_TEST_EMBEDDED
+#include "test-multitouch.c"
+static unsigned touchPackets;
+int tvmtReceive(rfbClientPtr c, const uint8_t packet[TVMTSize]) {
+    TVMTFrame f;
+    assert(c->state==RFB_NORMAL && !c->viewOnly);
+    assert(tvmtRead(packet,&f) && f.mask==5 && f.y[2]==70);
+    touchPackets++;
+    return 1;
+}
 static int resets, frames;
 static int lanStarts;
 #ifndef TV_LAN_EXTERNAL_TEST
@@ -325,6 +335,17 @@ int main(void) {
     assert(client);
     char protocol[sz_rfbProtocolVersionMsg];
     readBytes(sockets[1], protocol, sizeof(protocol));
+    testMulti();
+    client->state=RFB_NORMAL;
+    TVMTFrame multi={.width=48,.height=80,.mask=5,.y={0,0,70}};
+    uint8_t packet[TVMTSize];
+    tvmtPack(&multi,packet);
+    client->viewOnly=TRUE;
+    input(client,sockets[1],packet,sizeof(packet));
+    assert(!touchPackets);
+    client->viewOnly=FALSE;
+    input(client,sockets[1],packet,sizeof(packet));
+    assert(touchPackets==1);
     pipeline(client, sockets[1]);
     frames = resets = 0;
     client->preferredEncoding = 50;
