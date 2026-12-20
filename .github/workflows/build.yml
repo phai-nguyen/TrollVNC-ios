@@ -175,6 +175,12 @@ jobs:
         with:
           xcode-version: "16.4"
 
+      - name: Start CoreSimulator while preparing Theos
+        if: matrix.scheme == 'bootstrap' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || !inputs.is_managed)
+        run: |
+          # This probe is advisory. The platform check below still runs in full.
+          nohup xcrun simctl list runtimes </dev/null >"$RUNNER_TEMP/tv-sim-warmup.log" 2>&1 &
+
       - name: Compile the embedded Metal kernel for iOS
         run: |
           sed -e '1s/^R"MSL(//' -e '$d' src/TV122Half.inc > "$RUNNER_TEMP/TV122Half.metal"
@@ -189,21 +195,6 @@ jobs:
             xcrun clang --version
             xcrun swiftc --version
           } 2>&1 | tee diagnostics/xcode.log
-
-      - name: Verify iOS platform and generic device destination
-        if: matrix.scheme == 'bootstrap'
-        timeout-minutes: 20
-        run: |
-          set -o pipefail
-          {
-            xcrun --sdk iphoneos --show-sdk-version
-            xcrun simctl list runtimes
-            if ! xcrun simctl list runtimes available | grep -F 'com.apple.CoreSimulator.SimRuntime.iOS-18-5'; then
-              xcodebuild -downloadPlatform iOS -buildVersion 18.5
-            fi
-            xcodebuild -project app/TrollVNC/TrollVNC.xcodeproj -scheme TrollVNC -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -showBuildSettings CODE_SIGNING_ALLOWED=NO > diagnostics/xcode-destination-settings.log
-            grep -E '^[[:space:]]*(SDKROOT|IPHONEOS_DEPLOYMENT_TARGET|ARCHS) =' diagnostics/xcode-destination-settings.log
-          } 2>&1 | tee diagnostics/ios-platform.log
 
       - name: Install build tools
         timeout-minutes: 15
@@ -288,6 +279,22 @@ jobs:
             theos-roothide/sdks/iPhoneOS16.5.sdk
             theos-roothide/sdks/iPhoneOS14.5.sdk
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
+
+      - name: Verify iOS platform and generic device destination
+        if: matrix.scheme == 'bootstrap'
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          {
+            xcrun --sdk iphoneos --show-sdk-version
+            xcrun simctl list runtimes
+            if ! xcrun simctl list runtimes available | grep -F 'com.apple.CoreSimulator.SimRuntime.iOS-18-5'; then
+              xcodebuild -downloadPlatform iOS -buildVersion 18.5
+            fi
+            xcodebuild -project app/TrollVNC/TrollVNC.xcodeproj -scheme TrollVNC -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -showBuildSettings CODE_SIGNING_ALLOWED=NO > diagnostics/xcode-destination-settings.log
+            grep -E '^[[:space:]]*(SDKROOT|IPHONEOS_DEPLOYMENT_TARGET|ARCHS) =' diagnostics/xcode-destination-settings.log
+          } 2>&1 | tee diagnostics/ios-platform.log
+          echo "- Kiểm tra nền tảng iOS sau khi chuẩn bị Theos · ${SECONDS} giây" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate Managed.plist (managed build)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.is_managed == true }}
