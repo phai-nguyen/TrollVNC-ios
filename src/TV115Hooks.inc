@@ -80,7 +80,7 @@ int tv121Feedback(rfbClientPtr cl, const uint8_t body[11]) {
     const uint64_t now = tv115Now();
     if (!tv121Release(&w->push, seq, now, &elapsed)) return 0;
     const uint32_t holdUs = tv121Read32(body + 7);
-    tv126Observe(&w->push.delivery, tv126Enabled(cl), seq, now, elapsed, holdUs,
+    tv130Observe(&w->push, tv126Enabled(cl), seq, now, elapsed, holdUs,
                  body[2] != 0 || w->push.refreshDue);
     if (body[2] || w->push.refreshDue) w->push.link.pressureNs = 0;
     tv121OnFeedback(cl, seq, now, elapsed, holdUs, w->push.pending, body[2] != 0);

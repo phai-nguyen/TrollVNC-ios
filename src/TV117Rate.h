@@ -54,7 +54,8 @@ static inline bool tv120KeyDue(const TV117Rate &s, uint64_t nowNs, uint64_t last
 // large body, never in isolation, and never count a blocked write twice.
 static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
                                     size_t bytes, uint64_t write, uint64_t wait,
-                                    bool receiverSlow = false, unsigned ceiling = TV117FullRate) {
+                                    bool receiverSlow = false, unsigned ceiling = TV117FullRate,
+                                    bool pushing = false) {
     if (!s.bps || s.bps > ceiling || !enabled) {
         s = {};
         s.bps = ceiling;
@@ -62,14 +63,18 @@ static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
     }
     const bool gap = s.lastMs && now - s.lastMs > 600;
     const bool stalled = write >= 33;
-    const bool late = !gap && s.previousLarge && wait >= 50 && wait <= 500;
+    // TVP1 can have several writes in flight. Its oldest ACK does not
+    // necessarily describe the preceding write. Only use matched samples
+    // for backoff, but still count long waits against recovery.
+    const bool prior = !pushing && s.previousLarge;
+    const bool late = !gap && prior && wait >= 50 && wait <= 500;
     const bool large = bytes > 48u * 1024u;
     // A long write is measured locally. The second signal is a bounded
     // return delay following a large body, excluding long idle periods.
     const bool severe = receiverSlow || (large && write >= 100) ||
-        (s.previousLarge && wait >= 250 && wait <= 1000 && now - s.lastMs <= 1200);
+        (prior && wait >= 250 && wait <= 1000 && now - s.lastMs <= 1200);
     if (receiverSlow || bytes >= 16u * 1024u || write >= 12 || wait >= 50) s.busyMs = now;
-    s.previousLarge = !stalled && large;
+    s.previousLarge = !pushing && !stalled && large;
     s.lastMs = now;
     if (gap || (s.strikeMs && now - s.strikeMs > 600)) s.strikeMs = 0;
     if (stalled || late || severe) {

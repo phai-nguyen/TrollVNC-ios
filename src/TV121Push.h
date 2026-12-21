@@ -15,6 +15,9 @@ typedef struct {
     unsigned head, pending;
     uint64_t reservedNs[TV122Slots];
     uint64_t writeNs[TV122Slots]; // before rfbWriteExact, indexed by seq mod 4
+    uint32_t payload[TV122Slots];
+    bool idr[TV122Slots];
+    uint64_t isolatedNs;
     struct {
         uint64_t sampleNs, total, pressureNs;
     } link;
@@ -30,6 +33,9 @@ static inline void tv121Stop(TV121Push *s) {
     tv126Clear(&s->delivery);
     memset(&s->link, 0, sizeof(s->link));
     memset(s->writeNs, 0, sizeof(s->writeNs));
+    memset(s->payload, 0, sizeof(s->payload));
+    memset(s->idr, 0, sizeof(s->idr));
+    s->isolatedNs = 0;
     s->head = s->pending = 0;
     s->resumedNs = s->lastExtraNs = 0;
     s->extra = s->draining = s->refreshDue = false;
@@ -67,17 +73,69 @@ static inline bool tv129Feedback(TV121Push *s, bool adaptive, uint32_t seq, uint
     return true;
 }
 
+// Write side, under updateMutex. A missed stamp is never re-used on wrap.
+static inline void tv130Stamp(TV121Push *s, uint32_t seq, uint64_t now,
+                              uint32_t bytes, bool idr) {
+    if (!s->running || !s->pending || s->last != seq) return;
+    const unsigned slot = seq % TV122Slots;
+    s->writeNs[slot] = now;
+    s->payload[slot] = bytes;
+    s->idr[slot] = idr;
+}
+
+// Called only for a validated oldest ACK, before its slot can be recycled.
+// A short read that stalls, or a single large key frame, should narrow the
+// window immediately. Require another slow sample before cutting quality.
+// Independent TCP backlog/loss and long local writes still act immediately.
+static inline bool tv130Observe(TV121Push *s, bool enabled, uint32_t seq,
+                               uint64_t now, uint64_t elapsed, uint32_t holdUs, bool refresh) {
+    const unsigned slot = seq % TV122Slots;
+    TV126Delivery *d = &s->delivery;
+    if (!enabled || refresh) {
+        s->isolatedNs = 0;
+        tv126Clear(d);
+        return false;
+    }
+    const uint64_t started = s->writeNs[slot];
+    if (started && (started > now || elapsed > now || started < now-elapsed ||
+                    (uint64_t)holdUs*1000ULL > now-started+1000000ULL)) return false;
+    const bool isolated = s->payload[slot] && (s->payload[slot] <= 48u*1024u || s->idr[slot]);
+    if (isolated && holdUs >= 100000 && elapsed >= 100000000ULL && elapsed <= 2000000000ULL) {
+        if (!tv126Recent(now,s->isolatedNs,600000000ULL) &&
+            !tv126Recent(now,d->moderateNs,400000000ULL)) {
+            s->isolatedNs = now;
+            d->moderateNs = d->pressureNs = now;
+            return true;
+        }
+        s->isolatedNs = 0;
+    }
+    tv126Observe(d,true,seq,now,elapsed,holdUs,false);
+    return false;
+}
+
 // A changed frame may wake a stalled subscription once. The oldest frame
 // must be late and the newest must have had time to leave the device.
 // No growing credit on an idle screen, congested TCP stream or ACK drought.
 static inline bool tv122Due(const TV121Push *s, uint64_t now) {
-    if (!s->running || !s->offered || s->pending != TV121MaxPending ||
-        s->extra || s->draining || tv129Limited(s, now)) return false;
+    if (!s->running || !s->offered || s->extra || s->draining || s->refreshDue ||
+        (s->pending != 2 && s->pending != TV121MaxPending) ||
+        tv126Recent(now,s->link.pressureNs,400000000ULL) ||
+        (s->lastExtraNs && (now < s->lastExtraNs || now-s->lastExtraNs < 500000000ULL))) return false;
     const uint64_t first = s->reservedNs[s->head];
     const uint64_t last = s->reservedNs[(s->head + s->pending - 1) % TV122Slots];
-    return now >= last && last >= first && now-last >= 25000000ULL &&
-           now-first >= 80000000ULL && now-first <= 350000000ULL &&
-           (!s->lastExtraNs || (now >= s->lastExtraNs && now-s->lastExtraNs >= 500000000ULL));
+    if (last < first || now < last || now-first > 350000000ULL) return false;
+    // A receiver hold can temporarily reduce the cap to two. Only lend
+    // back one slot for a small, already written inter frame. The caller
+    // must still prove the TCP send queue is empty before granting it.
+    const unsigned slot = s->last % TV122Slots;
+    const uint64_t write = s->writeNs[slot];
+    const bool light = s->blocked && s->payload[slot] && s->payload[slot] <= 48u*1024u &&
+        !s->idr[slot] && write >= last && now >= write && now-write >= 20000000ULL;
+    if (s->pending == 2)
+        return light && now-first >= 60000000ULL && now-first <= 220000000ULL;
+    if (tv129Limited(s,now)) return false;
+    if (light && now-first >= 60000000ULL) return true;
+    return now-last >= 25000000ULL && now-first >= 80000000ULL;
 }
 
 static inline bool tv122Grant(TV121Push *s, uint64_t now, int64_t sendBytes) {
@@ -95,6 +153,8 @@ static inline bool tv121Reserve(TV121Push *s, bool eligible, bool fullRequest, u
     if (s->pending >= TV122Slots || (s->pending >= TV121MaxPending && !s->extra)) return false;
     if (s->pending == TV121MaxPending) {
         s->draining = true;
+    }
+    if (s->extra) {
         s->resumedNs = 0; // no real feedback arrived to end this pause
     }
     s->extra = false;
@@ -103,6 +163,8 @@ static inline bool tv121Reserve(TV121Push *s, bool eligible, bool fullRequest, u
     ++s->pending;
     ++s->last;
     s->writeNs[s->last % TV122Slots] = 0;
+    s->payload[s->last % TV122Slots] = 0;
+    s->idr[s->last % TV122Slots] = false;
     return true;
 }
 

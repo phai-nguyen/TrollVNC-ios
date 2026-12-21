@@ -121,7 +121,115 @@ static void testTcp() {
     tv121Stop(&p);
     assert(!tv129Limited(&p,2801*ms) && !p.link.sampleNs);
 }
+// The receiver and server have independent clocks. Feed only durations back.
+static void testAckPolicy() {
+    TV121Push p{};
+    p.offered = true;
+    p.last = UINT32_MAX-1;
+    auto send = [&](uint64_t now, unsigned bytes, bool idr=false) {
+        assert(tv121Reserve(&p,true,!p.running,now*ms));
+        tv130Stamp(&p,p.last,(now+16)*ms,bytes,idr);
+    };
+    auto release = [&](uint64_t now, unsigned hold, bool refresh=false) {
+        uint64_t age;
+        auto seq = uint32_t(p.last-p.pending+1u);
+        assert(tv121Release(&p,seq,now*ms,&age));
+        tv130Observe(&p,true,seq,now*ms,age,hold,refresh);
+        return tv126Take(&p.delivery,now*ms).sampleNs!=0;
+    };
+    send(1000,5792);
+    send(1020,65000);
+    send(1040,16000);
+    assert(!release(1486,123251)); // isolated small stalled frame
+    assert(tv129Limited(&p,1486*ms));
+    assert(release(1510,141000)); // large inter frame after wrap
+    assert(!release(1511,5300));
+    tv121Stop(&p);
+    send(2000,244094,true);
+    assert(!release(2190,143248)); // one periodic IDR
+    send(2200,24236);
+    assert(release(2410,174738));  // sustained receiver pressure
+    send(2420,24236);
+    assert(!release(2560,158000)); // invalid hold
+    send(2600,90000);
+    assert(!release(2750,118000,true));
+    assert(!tv129Limited(&p,2750*ms));
+    send(2800,80000);
+    assert(release(3000,124000,false));
+    tv121Stop(&p);
+    send(3100,2000);
+    assert(!release(3580,123251));
+    assert(tv129Feedback(&p,true,p.last,3580*ms,480*ms,123251,3116*ms,70000,53,0));
+    assert(tv126Take(&p.delivery,3580*ms).tcp); // independent TCP evidence
+    tv121Stop(&p);
+    send(4000,20000);
+    send(4020,10000);
+    p.delivery.pressureNs=4040*ms;
+    p.blocked=true;
+    assert(!tv122Grant(&p,4055*ms,0));
+    assert(!tv122Grant(&p,4090*ms,-1));
+    assert(!tv122Grant(&p,4090*ms,1));
+    p.link.pressureNs=4070*ms;
+    assert(!tv122Grant(&p,4090*ms,0));
+    p.link.pressureNs=0;
+    assert(tv122Grant(&p,4090*ms,0));
+    assert(!tv122Grant(&p,4091*ms,0));
+    send(4092,12000);
+    assert(p.pending==3 && !p.extra && !p.resumedNs);
+    assert(!tv122Grant(&p,4200*ms,0));
+    assert(!release(4200,7000));
+    assert(!tv122Grant(&p,4220*ms,0));
+    tv121Stop(&p);
+    send(5000,10000);
+    send(5017,12000);
+    send(5034,9500);
+    p.blocked=true;
+    assert(!tv122Grant(&p,5060*ms,0)); // latest just written
+    assert(tv122Grant(&p,5075*ms,0));
+    assert(!release(5076,6000) && !p.extra); // raced real feedback
+    send(5077,10000);
+    assert(p.pending==3 && !tv122Grant(&p,5200*ms,0));
+    tv121Stop(&p);
+    send(6000,13000);
+    send(6020,9000);
+    p.blocked=true;
+    p.delivery.pressureNs=6040*ms;
+    p.refreshDue=true;
+    assert(!tv122Grant(&p,6100*ms,0));
+    p.refreshDue=false;
+    assert(!tv122Grant(&p,6400*ms,0));
+    tv121Stop(&p);
+    send(7000,15000);
+    send(7020,80000);
+    p.blocked=true;
+    p.delivery.pressureNs=7050*ms;
+    assert(!tv122Grant(&p,7100*ms,0)); // last body is too large
+    tv121Stop(&p);
+    send(7200,4300);
+    send(7220,8100,true);
+    p.blocked=true;
+    p.delivery.pressureNs=7250*ms;
+    assert(!tv122Grant(&p,7300*ms,0)); // key frame still pending
+    tv121Stop(&p);
+    send(7400,1700);
+    send(7420,7300);
+    p.blocked=true;
+    p.delivery.pressureNs=7450*ms;
+    assert(tv122Grant(&p,7500*ms,0));
+    assert(!release(7501,9500) && !p.extra);
+    send(7502,9000);
+    assert(p.pending==2 && !tv122Grant(&p,7600*ms,0));
+    tv121Stop(&p);
+    TV117Rate r{};
+    assert(tv117Observe(r,true,1000,100000,1,0,false,10000000,true)==10000000);
+    assert(tv117Observe(r,true,1400,2200,1,327,false,10000000,true)==10000000);
+    assert(tv117Observe(r,true,1500,65000,105,1,false,10000000,true)==7500000);
+    assert(tv117Observe(r,false,1700,65000,150,300,true,10000000,true)==10000000);
+    puts("PASS V10.30: matched delays, IDR isolation, bounded wake, ACK races, reset, fixed rate");
+}
+
 int main() {
+    testAckPolicy();
     testTcp();
     testSamples();
     testValidation();

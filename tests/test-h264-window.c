@@ -69,7 +69,30 @@ static void testStall(void) {
     puts("TVP1 PASS: one extra, 20000 blocked, time and TCP guards, cooldown, racing ACK, wrap and reset");
 }
 
+static void testPacket(void) {
+    const uint8_t prefix[16] = {0,0,0,2,0,0,0,36,0,0,0x40,0,0xd4,0x50,0x53,0x31};
+    const uint8_t rect[12] = {0,0,0,0,8,160,4,218,0,0,0,50};
+    const uint8_t sz[8] = {0,0,0,6,0,0,0,1};
+    const uint8_t au[6] = {0,0,0,1,0x65,0x80};
+    uint8_t packet[42] = {0}, old[42] = {0};
+    uint32_t wire[2];
+    memcpy(wire,sz,sizeof(wire));
+    memcpy(old,prefix,16);
+    memcpy(old+16,rect,12);
+    memcpy(old+28,sz,8);
+    memcpy(old+36,au,6);
+    memcpy(packet+36,au,6);
+    for (size_t i=0;i<36;i++)
+        assert(!tv130Packet(packet,i,prefix,rect,12,wire));
+    assert(!tv130Packet(packet,36,prefix,rect,13,wire));
+    assert(!tv130Packet(packet,37,prefix,rect,12,wire));
+    assert(!packet[3] && tv130Packet(packet,36,prefix,rect,12,wire));
+    assert(!memcmp(packet,old,sizeof(old)));
+    puts("PASS TVP1 in-place header identical to legacy wire bytes, body intact");
+}
+
 int main(void) {
+    testPacket();
     testStall();
     testPush();
     TV115Window w;

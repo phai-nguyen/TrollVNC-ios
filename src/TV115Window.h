@@ -76,6 +76,16 @@ static inline bool tv115Prefix(const TV115Window *w, const void *source, size_t 
     return true;
 }
 
+// Header bytes are already in network order. Never touch the encoded body.
+static inline bool tv130Packet(uint8_t *dst, size_t room, const uint8_t prefix[16],
+                               const void *rect, size_t rectSize, const uint32_t wire[2]) {
+    if (!dst || !prefix || !rect || !wire || rectSize != 12 || room != 16+12+8) return false;
+    memcpy(dst, prefix, 16);
+    memcpy(dst+16, rect, 12);
+    memcpy(dst+28, wire, 8);
+    return true;
+}
+
 // Fixed-size diagnostic record following message type 214. No coordinates,
 // input injection, clipboard payload, request credits or device identifiers.
 static inline bool tv119DecodeSource(const uint8_t in[7], uint32_t *token) {

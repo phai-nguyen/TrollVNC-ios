@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
 
-static NSData *tv104AnnexB(CMSampleBufferRef sample, BOOL requireIDR, BOOL *isIDR) {
+// Reserve the network prefix in the same allocation. The encoded AU limit
+// always applies to the Annex B bytes alone, including any parameter sets.
+static NSMutableData *tv130AnnexB(CMSampleBufferRef sample, BOOL requireIDR, BOOL *isIDR,
+                                  size_t headroom) {
+    if (headroom > 64) return nil;
     CMFormatDescriptionRef format = CMSampleBufferGetFormatDescription(sample);
     size_t sets = 0;
     int prefixBytes = 0;
@@ -22,7 +26,9 @@ static NSData *tv104AnnexB(CMSampleBufferRef sample, BOOL requireIDR, BOOL *isID
         if (!raw || CMBlockBufferCopyDataBytes(block, 0, length, raw.mutableBytes) != noErr) return nil;
         source = (char *)raw.mutableBytes;
     }
-    NSMutableData *annexB = [NSMutableData dataWithCapacity:length];
+    NSMutableData *annexB = [NSMutableData dataWithCapacity:length + headroom];
+    if (!annexB) return nil;
+    if (headroom) [annexB setLength:headroom];
     const uint8_t start[] = {0,0,0,1};
     BOOL sps = NO, pps = NO, slice = NO;
     *isIDR = NO;
@@ -50,7 +56,7 @@ static NSData *tv104AnnexB(CMSampleBufferRef sample, BOOL requireIDR, BOOL *isID
         if (!n || n > length - position || (bytes[position] & 128)) return nil;
         unsigned type = bytes[position] & 31;
         if (type == 1 || type == 5 || type == 6 || type == 9) {
-            if (annexB.length + sizeof(start) + n > TV101_MAX_AU) return nil;
+            if (annexB.length - headroom + sizeof(start) + n > TV101_MAX_AU) return nil;
             [annexB appendBytes:start length:sizeof(start)];
             [annexB appendBytes:bytes + position length:n];
             slice |= type == 1 || type == 5;
@@ -61,5 +67,9 @@ static NSData *tv104AnnexB(CMSampleBufferRef sample, BOOL requireIDR, BOOL *isID
         position += n;
     }
     return slice && (!requireIDR || (*isIDR && sps && pps)) ? annexB : nil;
+}
+
+static inline NSData *tv104AnnexB(CMSampleBufferRef sample, BOOL requireIDR, BOOL *isIDR) {
+    return tv130AnnexB(sample,requireIDR,isIDR,0);
 }
 

@@ -46,7 +46,7 @@ extern "C" int tvmtReceive(rfbClientPtr cl,const uint8_t packet[TVMTSize]) {
         unsigned count=__builtin_popcount(next.mask);
         if (count>st->maxTouches) {
             st->maxTouches=count;
-            TVLog(@"V10.29.2 RFB phase=multitouch client=%s maxTouches=%u",st->clientId8,count);
+            TVLog(@"V10.30 RFB phase=multitouch client=%s maxTouches=%u",st->clientId8,count);
         }
         if (!st->hand.mask && next.mask) {
             st->h264DownNs=start;
