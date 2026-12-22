@@ -2,7 +2,7 @@ name: Build TrollVNC
 
 on:
   push:
-    branches: [main, release, ci/v10.33-small-queue]
+    branches: [main, release, ci/v10.33-small-queue-arm64]
   workflow_dispatch:
     inputs:
       is_managed:
@@ -133,7 +133,7 @@ jobs:
 
   build:
     needs: [test-rfb-resize, test-scale-arm64]
-    runs-on: ${{ github.ref == 'refs/heads/main' && 'macos-15' || 'macos-15-intel' }}
+    runs-on: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/v10.33-small-queue-arm64') && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 90
     defaults:
       run:
