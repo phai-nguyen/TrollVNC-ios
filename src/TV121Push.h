@@ -21,6 +21,10 @@ typedef struct {
     struct {
         uint64_t sampleNs, total, pressureNs;
     } link;
+    struct {
+        uint64_t sampleNs, confirmedNs;
+        uint32_t bytes;
+    } stall;
     uint64_t lastExtraNs;
     bool extra, draining, refreshDue;
     uint64_t resumedNs;
@@ -32,6 +36,7 @@ static inline void tv121Stop(TV121Push *s) {
     s->running = s->blocked = false;
     tv126Clear(&s->delivery);
     memset(&s->link, 0, sizeof(s->link));
+    memset(&s->stall, 0, sizeof(s->stall));
     memset(s->writeNs, 0, sizeof(s->writeNs));
     memset(s->payload, 0, sizeof(s->payload));
     memset(s->idr, 0, sizeof(s->idr));
@@ -46,7 +51,8 @@ static inline void tv121Stop(TV121Push *s) {
 // Subtract service time before using ACK delay. Never interpret bytes observed
 // right after an ordinary write as congestion. With fixed bitrate, gate only.
 static inline bool tv129Limited(const TV121Push *s, uint64_t now) {
-    return tv126Limited(&s->delivery, now) || tv126Recent(now,s->link.pressureNs,400000000ULL);
+    return tv126Limited(&s->delivery, now) || tv126Recent(now,s->link.pressureNs,400000000ULL) ||
+        tv126Recent(now,s->stall.confirmedNs,250000000ULL);
 }
 
 static inline bool tv129Feedback(TV121Push *s, bool adaptive, uint32_t seq, uint64_t now,
@@ -57,9 +63,13 @@ static inline bool tv129Feedback(TV121Push *s, bool adaptive, uint32_t seq, uint
     s->link.sampleNs=now;
     s->link.total=total;
     if (!s->running || !writeNs || elapsed>now || writeNs<now-elapsed || writeNs>now ||
-        now-writeNs<80000000ULL || now-writeNs>2000000000ULL || !holdUs ||
-        (uint64_t)holdUs*1000ULL>now-writeNs+1000000ULL || bytes<32768 ||
-        (srtt<30 && !loss)) return false;
+        now-writeNs>2000000000ULL || !holdUs ||
+        (uint64_t)holdUs*1000ULL>now-writeNs+1000000ULL) return false;
+    // A real in-order ACK plus a drained socket can reopen the normal
+    // window immediately. Preserve independent TCP and receiver limits,
+    // and the pending rate decision. No extra frame is granted here.
+    if (!bytes) s->stall.confirmedNs = 0;
+    if (now-writeNs<80000000ULL || bytes<32768 || (srtt<30 && !loss)) return false;
     s->link.pressureNs=now;
     TV126Delivery *d=&s->delivery;
     if (adaptive && !tv126Recent(now,d->lastSignalNs,1000000000ULL)) {
@@ -69,6 +79,7 @@ static inline bool tv129Feedback(TV121Push *s, bool adaptive, uint32_t seq, uint
         d->queued.seq=seq;
         d->queued.holdUs=holdUs;
         d->queued.tcp=true;
+        d->queued.stalledBytes=0;
     }
     return true;
 }
@@ -111,6 +122,54 @@ static inline bool tv130Observe(TV121Push *s, bool enabled, uint32_t seq,
     }
     tv126Observe(d,true,seq,now,elapsed,holdUs,false);
     return false;
+}
+
+// Called on changed captures only, under sendMutex and updateMutex. A
+// delayed encoder, a fresh write or an IDR is not evidence of a stuck link.
+// Require a blocked window with known write times. Reserve/release/reset
+// invalidate the first sample, including when the sequence counter wraps.
+static inline bool tv131Due(const TV121Push *s, uint64_t now) {
+    if (!s->running || !s->offered || !s->blocked || s->extra || s->draining ||
+        s->refreshDue || s->pending < 2 || s->pending > TV121MaxPending ||
+        tv126Recent(now,s->delivery.lastSignalNs,1000000000ULL)) return false;
+    const uint32_t first = s->last - s->pending + 1u;
+    for (unsigned i=0; i<s->pending; ++i) {
+        const unsigned slot = (first+i) % TV122Slots;
+        const uint64_t written = s->writeNs[slot];
+        const uint64_t reserved = s->reservedNs[(s->head+i) % TV122Slots];
+        if (!written || written < reserved || written > now || s->idr[slot] ||
+            !s->payload[slot] || now-written < (i ? 20000000ULL : 55000000ULL) ||
+            now-reserved > 350000000ULL) return false;
+    }
+    return true;
+}
+
+// Two polls at least 12 ms apart, at least 24 KiB outstanding and less
+// than 1/8 drained. No waits, timers, synthetic ACKs or bitrate changes on
+// the capture thread. Share the one-second throttle with actual feedback.
+static inline bool tv131Probe(TV121Push *s, uint64_t now, int64_t bytes) {
+    if (!tv131Due(s,now) || bytes < 24*1024 || bytes > UINT32_MAX) {
+        s->stall.sampleNs = 0;
+        return false;
+    }
+    if (!tv126Recent(now,s->stall.sampleNs,65000000ULL) ||
+        (uint64_t)bytes*8 <= (uint64_t)s->stall.bytes*7) {
+        s->stall.sampleNs = now;
+        s->stall.bytes = (uint32_t)bytes;
+        return false;
+    }
+    if (now-s->stall.sampleNs < 12000000ULL) return false;
+    s->stall.sampleNs = 0;
+    s->stall.confirmedNs = now;
+    TV126Delivery *d = &s->delivery;
+    d->lastSignalNs = now;
+    d->queued.sampleNs = now;
+    d->queued.reservedNs = s->reservedNs[s->head];
+    d->queued.seq = s->last - s->pending + 1u;
+    d->queued.holdUs = 0;
+    d->queued.tcp = true;
+    d->queued.stalledBytes = (uint32_t)bytes;
+    return true;
 }
 
 // A changed frame may wake a stalled subscription once. The oldest frame
@@ -158,6 +217,7 @@ static inline bool tv121Reserve(TV121Push *s, bool eligible, bool fullRequest, u
         s->resumedNs = 0; // no real feedback arrived to end this pause
     }
     s->extra = false;
+    s->stall.sampleNs = 0; // comparison requires the exact same set of writes
     s->running = true;
     s->reservedNs[(s->head + s->pending) % TV122Slots] = now;
     ++s->pending;
@@ -174,6 +234,7 @@ static inline bool tv121Release(TV121Push *s, uint32_t seq, uint64_t now, uint64
     if (!s->running || !s->pending || seq != (uint32_t)(s->last - s->pending + 1u)) return false;
     const uint64_t start = s->reservedNs[s->head];
     *elapsed = now >= start ? now - start : 0;
+    s->stall.sampleNs = 0;
     s->extra = false; // a real ACK can race the optional fourth reservation
     if (s->pending == TV121MaxPending) {
         s->resumedNs = now;

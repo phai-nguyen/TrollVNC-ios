@@ -225,10 +225,110 @@ static void testAckPolicy() {
     assert(tv117Observe(r,true,1400,2200,1,327,false,10000000,true)==10000000);
     assert(tv117Observe(r,true,1500,65000,105,1,false,10000000,true)==7500000);
     assert(tv117Observe(r,false,1700,65000,150,300,true,10000000,true)==10000000);
-    puts("PASS V10.30: matched delays, IDR isolation, bounded wake, ACK races, reset, fixed rate");
+    puts("PASS TVP1: matched delays, IDR isolation, bounded wake, ACK races, reset, fixed rate");
+}
+
+#include <initializer_list>
+// A slow ACK must not consume an already nearly complete recovery interval.
+static void testQueueGuard() {
+    auto start = [](bool key=false) {
+        TV121Push p{};
+        p.offered=true;
+        p.last=UINT32_MAX-1;
+        for (unsigned i=0;i<3;i++) {
+            assert(tv121Reserve(&p,true,i==0,(1000+i*20)*ms));
+            tv130Stamp(&p,p.last,(1016+i*20)*ms,14000,key && i==1);
+        }
+        p.blocked=true;
+        return p;
+    };
+    TV121Push p=start();
+    assert(!tv131Due(&p,1070*ms)); // newest still in normal flight
+    assert(tv131Due(&p,1080*ms));
+    assert(!tv131Probe(&p,1080*ms,31000));
+    assert(!tv131Probe(&p,1088*ms,31000));
+    assert(tv131Probe(&p,1096*ms,31000));
+    assert(tv129Limited(&p,1096*ms) && !tv129Limited(&p,1346*ms));
+    assert(!tv122Grant(&p,1097*ms,31000));
+    TV121Push draining=p;
+    uint64_t age;
+    assert(tv121Release(&draining,UINT32_MAX,1100*ms,&age));
+    assert(!tv129Feedback(&draining,true,UINT32_MAX,1100*ms,age,4500,1016*ms,10,35,0));
+    assert(tv129Limited(&draining,1100*ms));
+    assert(tv121Release(&draining,0,1120*ms,&age));
+    assert(!tv129Feedback(&draining,true,0,1120*ms,age,4500,1036*ms,0,35,0));
+    assert(!tv129Limited(&draining,1120*ms) && !draining.extra);
+    assert(tv126Take(&draining.delivery,1120*ms).stalledBytes==31000);
+    const auto signal=tv126Take(&p.delivery,1099*ms);
+    assert(signal.tcp && signal.stalledBytes==31000 && signal.seq==UINT32_MAX);
+    assert(!signal.holdUs && !tv126Take(&p.delivery,1099*ms).sampleNs);
+    assert(tv126Current(&signal,1099*ms,999) && !tv126Current(&signal,1099*ms,1000));
+    // A delayed ACK from the same burst cannot cut again.
+    tv126Observe(&p.delivery,true,0,1150*ms,130*ms,105000,false);
+    assert(!tv126Take(&p.delivery,1150*ms).sampleNs);
+    tv126Observe(&p.delivery,true,2,2150*ms,130*ms,105000,false);
+    const auto later=tv126Take(&p.delivery,2150*ms);
+    assert(later.sampleNs && !later.stalledBytes && !later.tcp);
+    tv121Stop(&p);
+    assert(!tv129Limited(&p,1100*ms) && !p.stall.sampleNs);
+    for (int type=0;type<10;++type) {
+        p=start(type==0);
+        if(type==1) p.refreshDue=true;
+        if(type==2) p.writeNs[UINT32_MAX%TV122Slots]=0;
+        if(type==3) p.blocked=false;
+        if(type==4) p.extra=true;
+        if(type==5) p.draining=true;
+        if(type==6) p.writeNs[1]=1096*ms;
+        if(type==7) p.writeNs[0]=0;
+        if(type==8) p.running=false;
+        if(type==9) p.offered=false;
+        assert(!tv131Probe(&p,1080*ms,32000));
+        assert(!tv131Probe(&p,1096*ms,32000));
+        assert(!p.delivery.queued.sampleNs);
+    }
+    p=start();
+    assert(!tv131Probe(&p,1080*ms,42000));
+    assert(!tv131Probe(&p,1096*ms,30000)); // draining
+    assert(!tv131Probe(&p,1112*ms,0));
+    assert(!tv131Probe(&p,1128*ms,30000));
+    assert(!tv131Probe(&p,1144*ms,-1));
+    assert(!tv131Probe(&p,1160*ms,30000));
+    assert(!tv131Probe(&p,1250*ms,30000)); // expired
+    uint64_t elapsed;
+    assert(tv121Release(&p,UINT32_MAX,1251*ms,&elapsed));
+    assert(!tv131Probe(&p,1266*ms,30000)); // progress resets the pair
+    assert(tv131Probe(&p,1282*ms,30000));
+    assert(!tv131Probe(&p,1510*ms,30000));
+    assert(!tv131Probe(&p,1526*ms,30000)); // stale
+    p=start();
+    for(unsigned i=0;i<10;i++)
+        assert(!tv131Probe(&p,(1080+i*17)*ms,16000));
+    // A pending signal is never overwritten by a second source.
+    tv126Observe(&p.delivery,true,7,1250*ms,130*ms,105000,false);
+    assert(!tv131Probe(&p,1250*ms,31000));
+    assert(!tv131Probe(&p,1267*ms,31000));
+    assert(tv126Take(&p.delivery,1270*ms).seq==7);
+    TV117Rate r{};
+    r.bps=4750000;
+    for (unsigned i=0;i<99;i++)
+        assert(tv117Observe(r,true,1000+i*20,7000,1,0,false,10000000,true)==4750000);
+    for (unsigned wait : {103u,0u,0u}) {
+        const auto now=r.lastMs+(wait?110:20);
+        assert(tv117Observe(r,true,now,7000,1,wait,false,10000000,true)==4750000);
+    }
+    r.goodFrames=110;
+    r.stableMs=1000;
+    assert(tv117Observe(r,true,3190,5000,1,0,false,10000000,true,true)==4750000);
+    assert(!r.goodFrames && !r.stableMs);
+    assert(tv131Backoff(r,3200)==3500000 && r.changedMs==3200 && !r.goodFrames);
+    assert(tv131Backoff(r,3699)==3500000 && r.changedMs==3200);
+    assert(tv131Backoff(r,3700)==3000000 && tv131Backoff(r,4700)==3000000);
+    assert(tv131Backoff(r,4600)==3000000);
+    puts("PASS V10.31 queue guard, sequence wrap, drain, progress, recovery and burst suppression");
 }
 
 int main() {
+    testQueueGuard();
     testAckPolicy();
     testTcp();
     testSamples();

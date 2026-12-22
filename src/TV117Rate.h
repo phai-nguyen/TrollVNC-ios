@@ -49,13 +49,32 @@ static inline bool tv120KeyDue(const TV117Rate &s, uint64_t nowNs, uint64_t last
     return tv114NeedKey(nowNs, lastNs, seconds, refresh);
 }
 
+// Share the high-rate step between pre-encode and post-write decisions.
+static inline unsigned tv131Step(unsigned bps) {
+    const unsigned next = (bps * 3U / 1000000U) * 250000U;
+    return next > TV117FullRate ? next : TV117FullRate;
+}
+
+// Only the writer can change the encoder. This path is for confirmed
+// stagnant queues at high rates. Keep lower presets on normal feedback.
+static inline unsigned tv131Backoff(TV117Rate &s, uint64_t now) {
+    if (s.bps <= TV117FullRate || (s.changedMs && (now < s.changedMs || now-s.changedMs < 500)))
+        return s.bps;
+    s.changedMs = s.busyMs = now;
+    s.stableMs = s.strikeMs = 0;
+    s.pressureWindows = s.goodFrames = s.slowFrames = 0;
+    s.previousLarge = false;
+    s.bps = tv131Step(s.bps);
+    return s.bps;
+}
+
 // 'wait' is from the end of the previous write to the arrival of this
 // request. It can include reader scheduling, so only use it for a previous
 // large body, never in isolation, and never count a blocked write twice.
 static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
                                     size_t bytes, uint64_t write, uint64_t wait,
                                     bool receiverSlow = false, unsigned ceiling = TV117FullRate,
-                                    bool pushing = false) {
+                                    bool pushing = false, bool limited = false) {
     if (!s.bps || s.bps > ceiling || !enabled) {
         s = {};
         s.bps = ceiling;
@@ -83,8 +102,7 @@ static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
                 if (s.bps > TV117FullRate) {
                     // Keep 75%, rounded down to a 250 kbps step. From
                     // 3 Mbps down use the original conservative steps.
-                    const unsigned next = (s.bps * 3U / 1000000U) * 250000U;
-                    s.bps = next > TV117FullRate ? next : TV117FullRate;
+                    s.bps = tv131Step(s.bps);
                 } else {
                     const unsigned step = s.strikeMs && !receiverSlow ? 500000 : 250000;
                     s.bps = s.bps >= TV117Floor + step ? s.bps - step : TV117Floor;
@@ -102,7 +120,8 @@ static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
     // A delayed request for a small frame may be scheduling jitter. Require
     // >= 90% timely arrivals, >= 30 timely frames and >= 2 s of traffic.
     // Serious pressure still invalidates the entire recovery interval.
-    if (s.bps == ceiling || s.pressureWindows || gap || stalled || late || severe || write > 12 || wait >= 150) {
+    if (s.bps == ceiling || (pushing && limited) || s.pressureWindows || gap || stalled || late || severe || write > 12 ||
+        wait >= (pushing ? 80u : 150u)) {
         s.goodFrames = s.slowFrames = 0;
         s.stableMs = 0;
     } else {

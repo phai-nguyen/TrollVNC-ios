@@ -10,6 +10,7 @@ typedef struct {
     uint64_t sampleNs, reservedNs;
     uint32_t seq, holdUs;
     bool tcp;
+    uint32_t stalledBytes; // nonzero only for a sampled pre-ACK send backlog
 } TV126Signal;
 typedef struct {
     uint64_t moderateNs, pressureNs, lastSignalNs;
@@ -53,11 +54,12 @@ static inline void tv126Observe(TV126Delivery *d, bool enabled, uint32_t seq,
     d->queued.seq = seq;
     d->queued.holdUs = holdUs;
     d->queued.tcp = false;
+    d->queued.stalledBytes = 0;
 }
 
 // Copy under updateMutex. Only the writer can mutate the encoder.
 static inline TV126Signal tv126Take(TV126Delivery *d, uint64_t now) {
-    TV126Signal result = {0, 0, 0, 0, false};
+    TV126Signal result = {0, 0, 0, 0, false, 0};
     if (tv126Recent(now, d->queued.sampleNs, 600000000ULL)) result = d->queued;
     d->queued.sampleNs = 0;
     return result;

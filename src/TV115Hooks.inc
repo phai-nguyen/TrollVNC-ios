@@ -82,7 +82,10 @@ int tv121Feedback(rfbClientPtr cl, const uint8_t body[11]) {
     const uint32_t holdUs = tv121Read32(body + 7);
     tv130Observe(&w->push, tv126Enabled(cl), seq, now, elapsed, holdUs,
                  body[2] != 0 || w->push.refreshDue);
-    if (body[2] || w->push.refreshDue) w->push.link.pressureNs = 0;
+    if (body[2] || w->push.refreshDue) {
+        w->push.link.pressureNs = 0;
+        w->push.stall.confirmedNs = 0;
+    }
     tv121OnFeedback(cl, seq, now, elapsed, holdUs, w->push.pending, body[2] != 0);
     // After an extra frame, drain below the normal limit before waking
     // the sender. Keep an explicit refresh even if that ACK is deferred.
