@@ -2,7 +2,7 @@ name: Build TrollVNC
 
 on:
   push:
-    branches: [main, release]
+    branches: [ci/v10.31-bootstrap-intel]
   workflow_dispatch:
     inputs:
       is_managed:
