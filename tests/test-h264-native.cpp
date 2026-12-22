@@ -60,6 +60,30 @@ static void testAppleDrops() {
 }
 
 int main() {
+    // Metal prepares asynchronously, so the first session can be CPU.
+    bool attempted=false;
+    unsigned sessions=0;
+    for (bool direct : {false,true,false,true}) {
+        if (tv132Configure(!sessions,direct,attempted)) {
+            ++sessions;
+            attempted=direct; // also retained on unsupported/prepare fallback
+        }
+        if (direct) assert(attempted);
+    }
+    assert(sessions==2);
+    assert(tv132Configure(true,true,true)); // resize
+    assert(!tv132Configure(false,false,false)); // ordinary CPU path
+
+    for (int mode = 0; mode <= 2; ++mode) {
+        for (int m = 0; m < 16; ++m) {
+            const bool eligible = tv132Speed(mode, m&1, m&2, m&4, m&8 ? 60 : 30);
+            assert(eligible == (mode == TV123Native && m == 15));
+            for (bool published : {false,true})
+                assert(tv132Inline(mode == TV123Apple, eligible, m&1, published) ==
+                       (published && (m&1) && (mode == TV123Apple || eligible)));
+        }
+    }
+    puts("PASS full-size direct B speed eligibility and published callback gate");
     testAppleDrops();
     for (int q=0;q<4;++q) {
         testLayout(1242,2208,q);

@@ -327,7 +327,79 @@ static void testQueueGuard() {
     puts("PASS V10.31 queue guard, sequence wrap, drain, progress, recovery and burst suppression");
 }
 
+static void testEarlyWake() {
+    TV121Push p{};
+    p.offered=true;
+    p.last=UINT32_MAX-1;
+    for (unsigned i=0;i<3;++i) {
+        assert(tv121Reserve(&p,true,!i,(1000+17*i)*ms));
+        tv130Stamp(&p,p.last,(1016+17*i)*ms,8192,false);
+    }
+    p.blocked=true;
+    // V10.31 waits through 1069 ms for the last write to age. A
+    // drained, small window is eligible one display tick sooner.
+    assert(!tv122Grant(&p,1062*ms-1,0));
+    assert(!tv122Grant(&p,1062*ms,-1));
+    assert(!tv122Grant(&p,1062*ms,1));
+    for (unsigned i=0;i<3;++i) {
+        unsigned j=(p.last-i)%TV122Slots;
+        TV121Push q=p;
+        q.idr[j]=true;
+        assert(!tv122Grant(&q,1062*ms,0));
+        q=p; q.payload[j]++;
+        assert(!tv122Grant(&q,1062*ms,0));
+        q=p; q.payload[j]=UINT32_MAX;
+        assert(!tv122Grant(&q,1062*ms,0));
+        q=p; q.writeNs[j]=0;
+        assert(!tv122Grant(&q,1062*ms,0));
+    }
+    TV121Push q=p; q.refreshDue=true;
+    assert(!tv122Grant(&q,1062*ms,0));
+    q=p; q.blocked=false;
+    assert(!tv122Grant(&q,1062*ms,0));
+    q=p; q.delivery.pressureNs=1050*ms;
+    assert(!tv122Grant(&q,1062*ms,0));
+    q=p; q.lastExtraNs=700*ms;
+    assert(!tv122Grant(&q,1062*ms,0));
+    assert(tv122Grant(&p,1062*ms,0));
+    assert(!tv122Grant(&p,1063*ms,0));
+    assert(tv121Reserve(&p,true,false,1064*ms));
+    assert(p.pending==4 && p.draining && !tv121Reserve(&p,true,false,1065*ms));
+    uint64_t elapsed=0;
+    assert(!tv121Release(&p,p.last,1066*ms,&elapsed));
+    assert(tv121Release(&p,p.last-3,1067*ms,&elapsed));
+    assert(!tv122Grant(&p,1068*ms,0));
+    tv121Stop(&p);
+    assert(!tv122Grant(&p,1069*ms,0));
+    puts("PASS early wake on three short inter frames only, empty socket, wrap and drain");
+}
+
+static void testGentleRecovery() {
+    for (int scenario=0;scenario<5;++scenario) {
+        TV117Rate r{};
+        r.bps=4000000;
+        auto tick=[&](uint64_t now,unsigned wait) {
+            return tv117Observe(r,true,now,5000,1,wait,false,10000000,scenario!=3);
+        };
+        tick(1000,0);
+        tick(1100,scenario==1 ? 79 : 80);
+        for (unsigned i=1;i<=20;++i) tick(1100+i*20,0);
+        tick(1620,scenario==2 ? 79 : 100);
+        if (scenario==4) tick(4000,0); // idle cancels history
+        unsigned t=scenario==4 ? 4000 : 1620;
+        const unsigned step=scenario==0 ? 250000 : 500000;
+        for (unsigned i=1;i<=101;++i) tick(t+i*20,0);
+        assert(r.bps==4000000+step);
+        for (unsigned i=102;i<=303;++i) tick(t+i*20,0);
+        assert(r.bps==4000000+2*step+500000);
+        assert(tv117Observe(r,false,t+6100,12000,100,200,true,5000000,true)==5000000);
+    }
+    puts("PASS gentle rate recovery after repeated TVP1 waits, expiry, idle, opt-out");
+}
+
 int main() {
+    testEarlyWake();
+    testGentleRecovery();
     testQueueGuard();
     testAckPolicy();
     testTcp();

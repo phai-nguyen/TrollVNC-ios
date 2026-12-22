@@ -172,6 +172,23 @@ static inline bool tv131Probe(TV121Push *s, uint64_t now, int64_t bytes) {
     return true;
 }
 
+// Shorten the wait only for a complete, light inter-frame window.
+// tv122Due checks age, pressure and cooldown, and tv122Grant still
+// requires an empty TCP send queue. Do not acknowledge any frames here.
+static inline bool tv132LightWindow(const TV121Push *s, uint64_t now) {
+    if (!s->blocked || s->pending != TV121MaxPending) return false;
+    uint64_t total=0;
+    for (unsigned i=0; i<TV121MaxPending; ++i) {
+        const unsigned slot=(s->last-i)%TV122Slots;
+        const uint64_t reserved=s->reservedNs[(s->head+TV121MaxPending-1-i)%TV122Slots];
+        const uint64_t written=s->writeNs[slot];
+        if (!reserved || written<reserved || written>now || now-written<12000000ULL ||
+            !s->payload[slot] || s->idr[slot]) return false;
+        total+=s->payload[slot];
+    }
+    return total<=24u*1024u;
+}
+
 // A changed frame may wake a stalled subscription once. The oldest frame
 // must be late and the newest must have had time to leave the device.
 // No growing credit on an idle screen, congested TCP stream or ACK drought.
@@ -194,6 +211,7 @@ static inline bool tv122Due(const TV121Push *s, uint64_t now) {
         return light && now-first >= 60000000ULL && now-first <= 220000000ULL;
     if (tv129Limited(s,now)) return false;
     if (light && now-first >= 60000000ULL) return true;
+    if (now-first >= 50000000ULL && tv132LightWindow(s,now)) return true;
     return now-last >= 25000000ULL && now-first >= 80000000ULL;
 }
 

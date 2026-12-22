@@ -423,7 +423,7 @@
 			<key>detail</key>
 			<string>TVNCListItemsController</string>
 			<key>default</key>
-			<integer>0</integer>
+			<integer>1</integer>
 			<key>shortTitles</key>
 			<array>
 				<string>A · Standard</string>

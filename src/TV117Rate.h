@@ -10,6 +10,7 @@ struct TV117Rate {
     unsigned bps, goodFrames, slowFrames, pressureWindows;
     bool previousLarge;
     uint64_t lastMs, strikeMs, changedMs, stableMs, busyMs;
+    uint64_t delayedAckMs, jitterMs;
 };
 static constexpr unsigned TV117FullRate = 3000000;
 static constexpr unsigned TV117Floor = 1500000;
@@ -81,6 +82,15 @@ static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
         if (!enabled) return s.bps;
     }
     const bool gap = s.lastMs && now - s.lastMs > 600;
+    // Long ACK waits alone are not proof of lost bandwidth. Two
+    // within 2 s indicate jitter: recover in smaller steps for 6 s.
+    // Neither event lowers bitrate or grants another frame.
+    if (!pushing || gap) s.delayedAckMs = s.jitterMs = 0;
+    else if (wait >= 80 && wait <= 500) {
+        if (s.delayedAckMs && now > s.delayedAckMs && now-s.delayedAckMs <= 2000)
+            s.jitterMs = now;
+        s.delayedAckMs = now;
+    }
     const bool stalled = write >= 33;
     // TVP1 can have several writes in flight. Its oldest ACK does not
     // necessarily describe the preceding write. Only use matched samples
@@ -134,7 +144,8 @@ static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
             s.goodFrames = s.slowFrames = 0;
             s.stableMs = 0;
         } else if (enough && timely && s.goodFrames >= 30) {
-            s.bps += s.bps >= TV117FullRate ? 500000U : 250000U;
+            const bool jitter = s.jitterMs && now >= s.jitterMs && now-s.jitterMs < 6000;
+            s.bps += s.bps >= TV117FullRate && !jitter ? 500000U : 250000U;
             if (s.bps > ceiling) s.bps = ceiling;
             s.changedMs = now;
             s.goodFrames = s.slowFrames = 0;

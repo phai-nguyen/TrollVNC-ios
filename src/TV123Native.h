@@ -89,3 +89,18 @@ static inline unsigned tv123P95(const TV123Times &t) {
     }
     return 251;
 }
+
+// A direct buffer is available only for a single viewer. Exclude
+// half-scale Metal, explicit A and the temporary baseline fallback of C.
+static inline bool tv132Speed(int mode, bool direct, bool full, bool lowDelay, int fps) {
+    return mode == TV123Native && direct && full && lowDelay && fps == 60;
+}
+static inline bool tv132Inline(bool apple, bool fastB, bool direct, bool published) {
+    return (apple || fastB) && direct && published;
+}
+
+// Initial CPU frame can precede Metal readiness. Promote once. A
+// temporary CPU frame or rejected property must not restart the session.
+static inline bool tv132Configure(bool reset, bool fastB, bool attempted) {
+    return reset || (fastB && !attempted);
+}
