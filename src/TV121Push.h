@@ -24,6 +24,7 @@ typedef struct {
     struct {
         uint64_t sampleNs, confirmedNs;
         uint32_t bytes;
+        bool paired;
     } stall;
     uint64_t lastExtraNs;
     bool extra, draining, refreshDue;
@@ -144,34 +145,6 @@ static inline bool tv131Due(const TV121Push *s, uint64_t now) {
     return true;
 }
 
-// Two polls at least 12 ms apart, at least 24 KiB outstanding and less
-// than 1/8 drained. No waits, timers, synthetic ACKs or bitrate changes on
-// the capture thread. Share the one-second throttle with actual feedback.
-static inline bool tv131Probe(TV121Push *s, uint64_t now, int64_t bytes) {
-    if (!tv131Due(s,now) || bytes < 24*1024 || bytes > UINT32_MAX) {
-        s->stall.sampleNs = 0;
-        return false;
-    }
-    if (!tv126Recent(now,s->stall.sampleNs,65000000ULL) ||
-        (uint64_t)bytes*8 <= (uint64_t)s->stall.bytes*7) {
-        s->stall.sampleNs = now;
-        s->stall.bytes = (uint32_t)bytes;
-        return false;
-    }
-    if (now-s->stall.sampleNs < 12000000ULL) return false;
-    s->stall.sampleNs = 0;
-    s->stall.confirmedNs = now;
-    TV126Delivery *d = &s->delivery;
-    d->lastSignalNs = now;
-    d->queued.sampleNs = now;
-    d->queued.reservedNs = s->reservedNs[s->head];
-    d->queued.seq = s->last - s->pending + 1u;
-    d->queued.holdUs = 0;
-    d->queued.tcp = true;
-    d->queued.stalledBytes = (uint32_t)bytes;
-    return true;
-}
-
 // Shorten the wait only for a complete, light inter-frame window.
 // tv122Due checks age, pressure and cooldown, and tv122Grant still
 // requires an empty TCP send queue. Do not acknowledge any frames here.
@@ -187,6 +160,44 @@ static inline bool tv132LightWindow(const TV121Push *s, uint64_t now) {
         total+=s->payload[slot];
     }
     return total<=24u*1024u;
+}
+
+// Small backlogs may just be in flight. Require three identical polls of
+// the same full window of short inter frames, starting at age 100 ms.
+// For >=24 KiB retain the two-poll rule (<1/8 drained). Never carry a
+// partial pair across classes, an invalid reading or changed writes.
+static inline bool tv131Probe(TV121Push *s, uint64_t now, int64_t bytes) {
+    const bool small = bytes < 24*1024;
+    if (!tv131Due(s,now) || bytes < 8*1024 || bytes > UINT32_MAX ||
+        (small && (now-s->reservedNs[s->head] < 100000000ULL || !tv132LightWindow(s,now)))) {
+        s->stall.sampleNs = 0;
+        return false;
+    }
+    if (!tv126Recent(now,s->stall.sampleNs,65000000ULL) ||
+        (small ? (uint32_t)bytes != s->stall.bytes :
+                 (s->stall.bytes < 24*1024 || (uint64_t)bytes*8 <= (uint64_t)s->stall.bytes*7))) {
+        s->stall.sampleNs = now;
+        s->stall.bytes = (uint32_t)bytes;
+        s->stall.paired = false;
+        return false;
+    }
+    if (now-s->stall.sampleNs < 12000000ULL) return false;
+    if (small && !s->stall.paired) {
+        s->stall.sampleNs = now;
+        s->stall.paired = true;
+        return false;
+    }
+    s->stall.sampleNs = 0;
+    s->stall.confirmedNs = now;
+    TV126Delivery *d = &s->delivery;
+    d->lastSignalNs = now;
+    d->queued.sampleNs = now;
+    d->queued.reservedNs = s->reservedNs[s->head];
+    d->queued.seq = s->last - s->pending + 1u;
+    d->queued.holdUs = 0;
+    d->queued.tcp = true;
+    d->queued.stalledBytes = (uint32_t)bytes;
+    return true;
 }
 
 // A changed frame may wake a stalled subscription once. The oldest frame

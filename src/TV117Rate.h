@@ -10,7 +10,7 @@ struct TV117Rate {
     unsigned bps, goodFrames, slowFrames, pressureWindows;
     bool previousLarge;
     uint64_t lastMs, strikeMs, changedMs, stableMs, busyMs;
-    uint64_t delayedAckMs, jitterMs;
+    uint64_t delayedAckMs, jitterMs, smallStallMs;
 };
 static constexpr unsigned TV117FullRate = 3000000;
 static constexpr unsigned TV117Floor = 1500000;
@@ -58,10 +58,11 @@ static inline unsigned tv131Step(unsigned bps) {
 
 // Only the writer can change the encoder. This path is for confirmed
 // stagnant queues at high rates. Keep lower presets on normal feedback.
-static inline unsigned tv131Backoff(TV117Rate &s, uint64_t now) {
+static inline unsigned tv131Backoff(TV117Rate &s, uint64_t now, bool small = false) {
     if (s.bps <= TV117FullRate || (s.changedMs && (now < s.changedMs || now-s.changedMs < 500)))
         return s.bps;
     s.changedMs = s.busyMs = now;
+    if (small) s.smallStallMs = s.jitterMs = now;
     s.stableMs = s.strikeMs = 0;
     s.pressureWindows = s.goodFrames = s.slowFrames = 0;
     s.previousLarge = false;
@@ -130,7 +131,10 @@ static inline unsigned tv117Observe(TV117Rate &s, bool enabled, uint64_t now,
     // A delayed request for a small frame may be scheduling jitter. Require
     // >= 90% timely arrivals, >= 30 timely frames and >= 2 s of traffic.
     // Serious pressure still invalidates the entire recovery interval.
-    if (s.bps == ceiling || (pushing && limited) || s.pressureWindows || gap || stalled || late || severe || write > 12 ||
+    // After a confirmed small TCP stall, wait one second before counting
+    // the normal two seconds of stable traffic. Reuse the gentle rise tier.
+    const bool hold = pushing && s.smallStallMs && now >= s.smallStallMs && now-s.smallStallMs < 1000;
+    if (s.bps == ceiling || (pushing && limited) || hold || s.pressureWindows || gap || stalled || late || severe || write > 12 ||
         wait >= (pushing ? 80u : 150u)) {
         s.goodFrames = s.slowFrames = 0;
         s.stableMs = 0;

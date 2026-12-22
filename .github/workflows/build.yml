@@ -2,7 +2,7 @@ name: Build TrollVNC
 
 on:
   push:
-    branches: [main, release, ci/v10.32-metal]
+    branches: [main, release, ci/v10.33-small-queue]
   workflow_dispatch:
     inputs:
       is_managed:

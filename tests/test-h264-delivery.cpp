@@ -397,7 +397,104 @@ static void testGentleRecovery() {
     puts("PASS gentle rate recovery after repeated TVP1 waits, expiry, idle, opt-out");
 }
 
+// Replay one complete inter-frame window. Only the timings and byte
+// counts matter. The capture path must not grant credit or touch the codec.
+static TV121Push lightBurst() {
+    TV121Push p{};
+    p.offered=true;
+    p.last=2979;
+    const unsigned bytes[]={6224,4959,4778};
+    for (unsigned i=0;i<3;++i) {
+        assert(tv121Reserve(&p,true,!i,(1000+17*i)*ms));
+        tv130Stamp(&p,p.last,(1015+17*i)*ms,bytes[i],false);
+    }
+    p.blocked=true;
+    return p;
+}
+
+static void testSmallQueue() {
+    TV121Push p=lightBurst();
+    assert(!tv131Probe(&p,1120090000ULL,16069));
+    assert(!tv131Probe(&p,1134740000ULL,16069));
+    assert(tv131Probe(&p,1151400000ULL,16069));
+    assert(!tv122Grant(&p,1152*ms,16069) && p.pending==3 && !p.extra);
+    assert(!tv131Probe(&p,1170*ms,16069));
+    // First real ACK arrives about half a second after reservation.
+    uint64_t dt=0;
+    assert(tv121Release(&p,2980,1497450000ULL,&dt));
+    assert(tv130Observe(&p,true,2980,1497450000ULL,dt,121170,false));
+    assert(!tv129Feedback(&p,true,2980,1497450000ULL,dt,121170,1015*ms,0,14,31210));
+    const auto signal=tv126Take(&p.delivery,1505*ms);
+    assert(signal.tcp && signal.seq==2980 && signal.stalledBytes==16069);
+    assert(tv126Current(&signal,1505*ms,999) && !tv126Current(&signal,1505*ms,1000));
+    assert(!tv126Take(&p.delivery,1506*ms).sampleNs);
+
+    for (int bytes : {8192,24575}) {
+        p=lightBurst();
+        assert(!tv131Probe(&p,1099*ms,bytes));
+        assert(!tv131Probe(&p,1100*ms,bytes));
+        assert(!tv131Probe(&p,1111*ms,bytes));
+        assert(!tv131Probe(&p,1112*ms,bytes));
+        assert(!tv131Probe(&p,1123*ms,bytes));
+        assert(tv131Probe(&p,1124*ms,bytes));
+    }
+    for (int other : {-1,0,8191,16068,16070,24576}) {
+        p=lightBurst();
+        assert(!tv131Probe(&p,1100*ms,16069));
+        assert(!tv131Probe(&p,1117*ms,other));
+        assert(!tv131Probe(&p,1134*ms,16069));
+        assert(!tv131Probe(&p,1151*ms,16069));
+        assert(!p.delivery.queued.sampleNs);
+    }
+    for (int scenario=0;scenario<6;++scenario) {
+        p=lightBurst();
+        if (scenario==0) p.idr[2980%TV122Slots]=true;
+        if (scenario==1) p.refreshDue=true;
+        if (scenario==2) p.payload[2982%TV122Slots]=24000;
+        if (scenario==3) p.blocked=false;
+        if (scenario==4) p.writeNs[2981%TV122Slots]=0;
+        int bytes=scenario==5 ? 8191 : 16069;
+        for (unsigned i=0;i<5;++i) assert(!tv131Probe(&p,(1100+17*i)*ms,bytes));
+        assert(!p.delivery.queued.sampleNs);
+    }
+    p=lightBurst();
+    assert(!tv131Probe(&p,1100*ms,16069));
+    assert(!tv131Probe(&p,1134*ms,16069));
+    assert(!tv131Probe(&p,1210*ms,16069)); // expired between polls
+    assert(!tv131Probe(&p,1244*ms,16069));
+    assert(tv121Release(&p,2980,1250*ms,&dt));
+    assert(!tv131Probe(&p,1278*ms,16069)); // changed window
+    assert(!p.delivery.queued.sampleNs);
+    p=lightBurst();
+    assert(!tv131Probe(&p,1100*ms,24576));
+    assert(tv131Probe(&p,1112*ms,24576)); // preserve the large-queue policy
+    puts("PASS small TCP stall, ACK handoff, unchanged bytes, timing, boundaries and exclusions");
+}
+
+// A confirmed small backlog starts a fresh recovery interval. Continue
+// to honor fixed rates, the high-rate floor and the legacy large path.
+static void testSmallQueueRecovery() {
+    for (bool small : {true,false}) {
+        TV117Rate rate{};
+        rate.bps=4500000;
+        rate.stableMs=1000;
+        rate.goodFrames=100;
+        assert(tv131Backoff(rate,3000,small)==3250000);
+        assert(!rate.stableMs && !rate.goodFrames);
+        auto tick=[&](unsigned now) {
+            return tv117Observe(rate,true,now,6000,1,0,false,10000000,true);
+        };
+        const unsigned end=small ? 6000 : 5000;
+        for (unsigned now=3000;now<end;now+=20) assert(tick(now)==3250000);
+        assert(tick(end)==(small ? 3500000U : 3750000U));
+        assert(tv117Observe(rate,false,end+20,6000,1,0,false,5000000,true)==5000000);
+    }
+    puts("PASS small queue rate hold and gentle recovery, normal large-queue and fixed rates");
+}
+
 int main() {
+    testSmallQueueRecovery();
+    testSmallQueue();
     testEarlyWake();
     testGentleRecovery();
     testQueueGuard();

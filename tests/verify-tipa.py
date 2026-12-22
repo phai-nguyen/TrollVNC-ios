@@ -82,7 +82,7 @@ def verify(path):
         errors = verify_bundle(archive, app)
         if any("TV128Audio.appex" in name for name in archive.namelist()):
             raise ValueError("Unexpected legacy broadcast extension")
-        if plistlib.loads(archive.read(app+'Info.plist'))['CFBundleShortVersionString'] != "10.32":
+        if plistlib.loads(archive.read(app+'Info.plist'))['CFBundleShortVersionString'] != "10.33":
             raise ValueError("Wrong Server version")
         prefs = plistlib.loads(archive.read(app+'TrollVNCPrefs.bundle/Root.plist'))
         modes = [p for p in prefs['items'] if p.get('key') == 'H264NativeMode']
@@ -90,7 +90,7 @@ def verify(path):
             raise ValueError("Expected B by default and selectable A/B/C")
     if errors:
         raise SystemExit("Resource seal mismatch:\n" + "\n".join(sorted(errors)))
-    print("PASS final TrollVNC V10.32 Info.plist and resource seals")
+    print("PASS final TrollVNC V10.33 Info.plist and resource seals")
 
 
 if __name__ == '__main__':
