@@ -15,7 +15,7 @@ fi
 # Set version information
 GIT_COMMIT_COUNT=$(git rev-list --count HEAD)
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $GIT_COMMIT_COUNT" "$THEOS_STAGING_DIR/Applications/TrollVNC.app/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 10.33" "$THEOS_STAGING_DIR/Applications/TrollVNC.app/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 10.34" "$THEOS_STAGING_DIR/Applications/TrollVNC.app/Info.plist"
 
 # Collect executables
 cp -rp "$THEOS_STAGING_DIR/usr/bin/trollvncserver" "$THEOS_STAGING_DIR/Applications/TrollVNC.app/"

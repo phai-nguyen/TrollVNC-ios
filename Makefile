@@ -1,4 +1,4 @@
-export PACKAGE_VERSION := 3.2-330
+export PACKAGE_VERSION := 3.2-340
 export THEOS_PACKAGE_SCHEME
 
 ifeq ($(THEOS_DEVICE_SIMULATOR),1)
@@ -74,6 +74,9 @@ trollvncserver_LIBRARIES += sasl2
 trollvncserver_LIBRARIES += ssl
 ifneq ($(TV106_VNCSERVER_ARCHIVE),)
 trollvncserver_CFLAGS += -DTV106_RFB_H264=1
+# V10.34 landscape mirror. 0 = CPU mirror control, 1 = Metal blit. Both keep the same layout.
+TV_MIRROR_BLIT ?= 1
+trollvncserver_CFLAGS += -DTV_MIRROR_BLIT=$(TV_MIRROR_BLIT)
 trollvncserver_FILES += src/TV122Metal.mm
 trollvncserver_FRAMEWORKS += Metal
 trollvncserver_LDFLAGS += $(TV106_VNCSERVER_ARCHIVE)
