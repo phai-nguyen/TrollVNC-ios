@@ -2,7 +2,7 @@ name: Build TrollVNC
 
 on:
   push:
-    branches: [main, release, ci/v10.34-metal-blit]
+    branches: [main, release, ci/v10.35-frame-probe]
   workflow_dispatch:
     inputs:
       is_managed:
@@ -95,6 +95,8 @@ jobs:
           "$RUNNER_TEMP/test-h264-publish"
           python3 tests/test-submit.py
           python3 tests/test-metal.py
+          c++ -std=c++17 -pthread -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-v135-probe.cpp -o "$RUNNER_TEMP/test-v135-probe"
+          "$RUNNER_TEMP/test-v135-probe"
           c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-mirror-lab.cpp -o "$RUNNER_TEMP/test-mirror-lab"
           "$RUNNER_TEMP/test-mirror-lab"
           c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-h264-rate.cpp -o "$RUNNER_TEMP/test-h264-rate"

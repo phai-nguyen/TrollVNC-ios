@@ -82,19 +82,21 @@ def verify(path):
         errors = verify_bundle(archive, app)
         if any("TV128Audio.appex" in name for name in archive.namelist()):
             raise ValueError("Unexpected legacy broadcast extension")
-        if plistlib.loads(archive.read(app+'Info.plist'))['CFBundleShortVersionString'] != "10.34":
+        if plistlib.loads(archive.read(app+'Info.plist'))['CFBundleShortVersionString'] != "10.35":
             raise ValueError("Wrong Server version")
         server = archive.read(app+'trollvncserver')
-        for marker in (b'V10.34 RFB50 phase=mirrorCheck', b'V10.34 RFB50 phase=mirrorLab', b'V10.34 RFB50 phase=queueGuard'):
+        for marker in (b'V10.35 RFB50 phase=mirrorCheck', b'V10.35 RFB50 phase=mirrorLab', b'V10.35 RFB50 phase=queueGuard',
+                       b'V10.35 RFB50 phase=service135', b'V10.35 RFB50 phase=shadow135',
+                       b'maxHoldMs=', b'submitMs=', b'finishMs=', b'fast19=', b'slow19='):
             if marker not in server:
-                raise ValueError("Missing V10.34 server code: " + marker.decode())
+                raise ValueError("Missing V10.35 server code: " + marker.decode())
         prefs = plistlib.loads(archive.read(app+'TrollVNCPrefs.bundle/Root.plist'))
         modes = [p for p in prefs['items'] if p.get('key') == 'H264NativeMode']
         if len(modes) != 1 or modes[0].get('default') != 1 or modes[0].get('validValues') != [0,1,2]:
             raise ValueError("Expected B by default and selectable A/B/C")
     if errors:
         raise SystemExit("Resource seal mismatch:\n" + "\n".join(sorted(errors)))
-    print("PASS final TrollVNC V10.34 Info.plist and resource seals")
+    print("PASS final TrollVNC V10.35 Info.plist and resource seals")
 
 
 if __name__ == '__main__':

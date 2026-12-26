@@ -39,6 +39,8 @@ typedef struct {
 
 typedef struct {
     uint64_t totalNs, copyNs, vtNs, packNs;
+    uint64_t submit135Ns, finish135Ns;
+    unsigned drains135;
     BOOL idr, postponed, forcedDrop, inlineOutput;
     unsigned appleDrops;
 } TV106EncodeTiming;
@@ -95,7 +97,7 @@ static void tv123LogEncoder(VTCompressionSessionRef session, bool appleLL) {
             }
         }
     }
-    TVLog(@"V10.34 RFB50 phase=encoderID appleLL=%d status=%d id=%@ hardware=%s",
+    TVLog(@"V10.35 RFB50 phase=encoderID appleLL=%d status=%d id=%@ hardware=%s",
           (int)appleLL,(int)status,actual ? (__bridge id)actual : @"unknown",hw);
     if (entries) CFRelease(entries);
     if (actual) CFRelease(actual);
@@ -115,7 +117,7 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, 
         CFStringRef candidate = NULL;
         const OSStatus probe = VTCopySupportedPropertyDictionaryForEncoder(evenWidth,evenHeight,
             kCMVideoCodecType_H264,(__bridge CFDictionaryRef)spec,&candidate,NULL);
-        TVLog(@"V10.34 RFB50 phase=appleProbe size=%dx%d status=%d id=%@",
+        TVLog(@"V10.35 RFB50 phase=appleProbe size=%dx%d status=%d id=%@",
             evenWidth,evenHeight,(int)probe,candidate ? (__bridge NSString *)candidate : @"unknown");
         if (candidate) CFRelease(candidate);
         // Some systems omit capability information. Creation and IDR decide.
@@ -153,15 +155,15 @@ static bool tv106Configure(TV106Encoder *state, int width, int height, int fps, 
             ? VTSessionSetProperty(state->encoder,*key,kCFBooleanTrue)
             : kVTPropertyNotSupportedErr;
         hinted = hintStatus == noErr;
-        TVLog(@"V10.34 RFB50 phase=metalSpeed requested=1 accepted=%d status=%d",
+        TVLog(@"V10.35 RFB50 phase=metalSpeed requested=1 accepted=%d status=%d",
               (int)hinted,(int)hintStatus);
     }
     if (code == noErr) code = VTCompressionSessionPrepareToEncodeFrames(state->encoder);
     if (hinted && code != noErr) {
-        TVLog(@"V10.34 RFB50 phase=metalSpeed fallback=1 prepare=%d",(int)code);
+        TVLog(@"V10.35 RFB50 phase=metalSpeed fallback=1 prepare=%d",(int)code);
         return tv106Configure(state,width,height,fps,targetBps,appleLL,false);
     }
-    TVLog(@"V10.34 RFB50 phase=encoderCreate requested=%d appleLL=%d size=%dx%d create=%d settingsOrEarlier=%d final=%d",
+    TVLog(@"V10.35 RFB50 phase=encoderCreate requested=%d appleLL=%d size=%dx%d create=%d settingsOrEarlier=%d final=%d",
         gNativeMode,(int)appleLL,evenWidth,evenHeight,(int)createStatus,(int)settingsStatus,(int)code);
     if (code != noErr) {
         tv106ResetEncoder(state);
@@ -239,6 +241,7 @@ static NSMutableData *tv106Encode(TV106Encoder *state, CVPixelBufferRef direct, 
         __block unsigned outputFlags = 0;
         VTEncodeInfoFlags info = 0;
         state->lastPTSUs = tv124PTS(attempt ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : start, state->lastPTSUs);
+        const uint64_t submit135Start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         OSStatus code = VTCompressionSessionEncodeFrameWithOutputHandler(state->encoder, direct ?: state->pixel,
             CMTimeMake((int64_t)state->lastPTSUs, 1000000), kCMTimeInvalid,
             (__bridge CFDictionaryRef)force, &info,
@@ -263,8 +266,15 @@ static NSMutableData *tv106Encode(TV106Encoder *state, CVPixelBufferRef direct, 
         // callback has published a complete, independently owned payload.
         timing->inlineOutput = code == noErr && tv132Inline(appleLL,fastB,direct != NULL,
             __atomic_load_n(&published, __ATOMIC_ACQUIRE));
-        if (code == noErr && !timing->inlineOutput)
+        // Keep the existing inline decision and drain. Times include any
+        // synchronous callback work, not just the codec's hardware service.
+        const uint64_t submit135End = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        timing->submit135Ns += submit135End-submit135Start;
+        if (code == noErr && !timing->inlineOutput) {
             code = VTCompressionSessionCompleteFrames(state->encoder, kCMTimeInvalid);
+            timing->finish135Ns += clock_gettime_nsec_np(CLOCK_UPTIME_RAW)-submit135End;
+            ++timing->drains135;
+        }
         *reset = state->frames == 0;
         const uint64_t end = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         timing->totalNs = end - start;
@@ -278,7 +288,7 @@ static NSMutableData *tv106Encode(TV106Encoder *state, CVPixelBufferRef direct, 
             return nil;
         }
         if (code != noErr || output.length <= headroom || (key && !outputIDR)) {
-            TVLog(@"V10.34 RFB50 phase=encoderError appleLL=%d status=%d output=%d flags=%u key=%d idr=%d",
+            TVLog(@"V10.35 RFB50 phase=encoderError appleLL=%d status=%d output=%d flags=%u key=%d idr=%d",
                   (int)appleLL,(int)code,(int)outputStatus,outputFlags,(int)key,(int)outputIDR);
             return nil;
         }
@@ -293,7 +303,7 @@ static NSMutableData *tv106Encode(TV106Encoder *state, CVPixelBufferRef direct, 
         const uint8_t *nal=NULL;
         while (tv101ReadNAL((const uint8_t *)bytes.bytes+headroom,bytes.length-headroom,&offset,&nal,&n)==1) {
             if ((nal[0]&31)==7 && n>=4) {
-                TVLog(@"V10.34 RFB50 phase=firstIDR appleLL=%d direct=%d profileIDC=%u constraints=%u levelIDC=%u",
+                TVLog(@"V10.35 RFB50 phase=firstIDR appleLL=%d direct=%d profileIDC=%u constraints=%u levelIDC=%u",
                     (int)appleLL,(int)(direct!=NULL),(unsigned)nal[1],(unsigned)nal[2],(unsigned)nal[3]);
                 break;
             }
