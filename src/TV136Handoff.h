@@ -28,20 +28,26 @@ inline bool available(const TV115Window &w, uint64_t now) {
         p.pending<TV121MaxPending && !tv129Limited(&p,now);
 }
 
-// Main lends just the completed pair while Core Animation is writing to a
-// separate surface. The lock is never held around the render or an RFB wait.
+// Main lends only the completed pair during the dirty query and direct render.
+// The lock is never held around the query, the render or an RFB wait.
 // A stale active hint is harmless: the release must belong to the live tick.
 class Window {
     std::mutex lock;
     std::atomic<bool> hint{false};
+    // Telemetry only. Eligibility still requires the existing locks,
+    // generation, age at swap and a live full-screen request.
+    std::atomic<bool> probe{false};
     Offer offer{};
     bool consumed=false;
 public:
-    bool open(Offer next,uint64_t now) {
+    bool duringProbe() const { return probe.load(std::memory_order_acquire); }
+    void rendering() { probe.store(false,std::memory_order_release); }
+    bool open(Offer next,uint64_t now,bool early=false) {
         if (!TV136_HANDOFF || !next.fresh(now)) return false;
         std::lock_guard<std::mutex> guard(lock);
         if (hint.load(std::memory_order_relaxed)) return false;
         offer=next;
+        probe.store(early,std::memory_order_relaxed);
         consumed=false;
         hint.store(true,std::memory_order_release);
         return true;
@@ -61,6 +67,7 @@ public:
     bool close() {
         std::lock_guard<std::mutex> guard(lock);
         hint.store(false,std::memory_order_release);
+        rendering();
         const bool done=consumed;
         consumed=false;
         offer={};
@@ -73,7 +80,11 @@ public:
 struct Metrics {
     uint64_t target,previous,peakAge;
     unsigned moved,written,reordered,count,over33,hist[102];
-    void movedAt(uint64_t source,uint64_t now) {
+    unsigned earlyMoved,earlyWritten;
+    bool targetEarly;
+    void movedAt(uint64_t source,uint64_t now,bool early=false) {
+        targetEarly=early;
+        earlyMoved+=early;
         target=source;
         ++moved;
         const uint64_t age=now-source;
@@ -84,7 +95,11 @@ struct Metrics {
         if (previous && source<previous) ++reordered;
         previous=source;
         if (target && source>=target) {
-            if (source==target) ++written;
+            if (source==target) {
+                ++written;
+                earlyWritten+=targetEarly;
+            }
+            targetEarly=false;
             target=0;
         }
         const uint64_t elapsed=wire-source;

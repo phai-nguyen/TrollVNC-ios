@@ -38,6 +38,7 @@ static bool tv136TryHandoff(rfbClientPtr cl,uint64_t epoch,uint64_t released) {
                         gScreen!=cl->screen || !gBackBuffer || !gFrontBuffer ||
                         gWidth!=2208 || gHeight!=1242 || gNativeMode!=TV123Apple ||
                         !tv123FullViewer(q) || gViewerEpoch.load()!=epoch) return false;
+                    const bool early=g136Window.duringProbe();
                     const auto now=tv115Now();
                     if (now<released || !o.fresh(now) || !tv136::available(c->h264Window,now))
                         return false;
@@ -47,7 +48,7 @@ static bool tv136TryHandoff(rfbClientPtr cl,uint64_t epoch,uint64_t released) {
                     gBackBuffer=old;
                     retired=tv122ExchangeLocked(gFrontBuffer,now);
                     gScreen->frameBuffer=(char *)gFrontBuffer;
-                    c->handoff.movedAt(o.source,now);
+                    c->handoff.movedAt(o.source,now,early);
                     gPublished.fetch_add(1,std::memory_order_relaxed);
                     return true;
                 });

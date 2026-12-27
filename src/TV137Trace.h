@@ -7,7 +7,7 @@
 // Timestamps are sender uptime. Units on disk are microseconds.
 namespace tv137 {
 enum : unsigned { moved=1, cleanC=2, retry=4, key=8, slow=16, consecutive=32,
-                  callback=64, drained=128, longGap=256, lateSwap=512 };
+                  callback=64, drained=128, longGap=256, lateSwap=512, earlySwap=1024 };
 struct Counters { uint64_t ticks,unchanged,replaced; };
 struct Row {
     uint64_t frame;

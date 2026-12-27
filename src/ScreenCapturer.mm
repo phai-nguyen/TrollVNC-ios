@@ -46,8 +46,7 @@ void CARenderServerRenderDisplay(kern_return_t a, CFStringRef b, IOSurfaceRef su
 #if defined(TV106_RFB_H264)
 extern bool tv122DirectCapture(void);
 extern void tv129CaptureTick(void);
-extern bool tv136BeginRender(void);
-extern void tv136EndRender(void);
+#include "TV138Capture.h"
 #endif
 
 @implementation ScreenCapturer {
@@ -191,6 +190,11 @@ static CFIndex sDirtyFrameCount = 0;
         }
     });
 
+#if defined(TV106_RFB_H264)
+    // The dirty query only inspects the display. No back-buffer access
+    // between this scope opening and its close, even on an idle tick.
+    tv138::Capture loan;
+#endif
     CFIndex dirtyFrameCount = CARenderServerGetDirtyFrameCount(NULL);
     if (dirtyFrameCount == sDirtyFrameCount) {
 #if defined(TV106_RFB_H264)
@@ -208,14 +212,15 @@ static CFIndex sDirtyFrameCount = 0;
     // viewer Metal path finishes reading before this surface is reused.
     if (tv122DirectCapture()) {
         // Only the screen surface is being written in this interval.
-        const bool lent=tv136BeginRender();
+        loan.direct();
         CARenderServerRenderDisplay(0, CFSTR("LCD"), dstSurface, 0, 0);
-        if (lent) tv136EndRender();
+        loan.finish();
         _lastRenderNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - renderStart;
         _lastTransferNs = 0;
         sDirtyFrameCount = dirtyFrameCount;
         return YES;
     }
+    loan.finish(); // fallback must regain ownership before the transfer
 #endif
     CARenderServerRenderDisplay(0 /* Main Display */, CFSTR("LCD"), srcSurface, 0, 0);
 #if defined(TV106_RFB_H264)

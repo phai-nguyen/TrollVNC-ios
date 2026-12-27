@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Validate a complete V10.37 timing log, export sender timings in us, and
+"""Validate a complete V10.37 or V10.38 timing log, export sender timings in us, and
 optionally join periodic receiver samples (submit bounds in ms)."""
 import argparse
 import csv
@@ -14,10 +14,15 @@ FIELDS = ('seq flags readyUs publishWaitUs reserveUs wireUs encodeUs submitUs '
           'finishUs tailUs writeUs gapUs holdUs ticks unchanged replaced').split()
 
 
+def is_trace(line):
+    return 'V10.37 RFB50 client=' in line or 'V10.38 RFB50 client=' in line
+
+
 def read(lines, client=None):
+    version,mode,prev_early=None,None,(0,0)
     rows, seen, final, previous = [], set(), None, None
     for line in lines:
-        if 'V10.37 RFB50 client=' not in line:
+        if not is_trace(line):
             continue
         x = dict(re.findall(r'(\w+)=(\S+)', line))
         if x.get('phase') not in ('timing137', 'handoff136'):
@@ -26,6 +31,10 @@ def read(lines, client=None):
             client = x['client']
         if x['client'] != client:
             continue
+        ver = 38 if 'V10.38 RFB50 client=' in line else 37
+        if version is not None and version != ver:
+            raise ValueError('mixed versions')
+        version = ver
         if final is not None:
             raise ValueError('multiple sessions or data after final record')
         if x['phase'] == 'handoff136':
@@ -38,6 +47,13 @@ def read(lines, client=None):
                     (previous and (x['enabled']!=previous[0] or
                                    any(a<b for a,b in zip(counts,previous[1]))))):
                 raise ValueError('bad handoff counters, order or age')
+            if version==38:
+                m, em, ew = (int(x[k]) for k in ('earlyMode','earlyMoved','earlyWritten'))
+                if (not 0<=m<=int(x['enabled']) or (mode is not None and m!=mode)
+                        or not 0<=ew<=em<=m*moved or ew>written or written-ew>moved-em
+                        or em<prev_early[0] or ew<prev_early[1]):
+                    raise ValueError('invalid early counters')
+                mode,prev_early=m,(em,ew)
             previous = x['enabled'],counts
             if x['final']=='1':
                 final = x
@@ -51,7 +67,7 @@ def read(lines, client=None):
                 raise ValueError('invalid timing row')
             row = dict(zip(FIELDS,fields))
             seq, f = row['seq'],row['flags']
-            if seq in seen or not 0<=f<1024 or (f&512 and not f&1):
+            if seq in seen or not 0<=f<(2048 if version==38 else 1024) or (f&1536 and not f&1):
                 raise ValueError('ambiguous sequence or unknown flags')
             seen.add(seq)
             if (row['readyUs'] + row['publishWaitUs'] > row['reserveUs'] or
@@ -71,6 +87,8 @@ def read(lines, client=None):
     actual = [len(rows),sum(r['flags']&1 for r in rows),sum(bool(r['flags']&16) for r in rows)]
     if actual != [int(final[k]) for k in ('samplesTotal','writtenTotal','over33Total')]:
         raise ValueError('timing137 and handoff136 totals disagree')
+    if sum(bool(r['flags']&1024) for r in rows)!=prev_early[1]:
+        raise ValueError('early write mismatch')
     # Compare nearest-rank wire p95 with the old 1 ms ceiling histogram.
     w = percentile([r['wireUs'] for r in rows])
     if not min(101,(w+999)//1000) <= int(final['capWireP95Ms']) <= min(101,w//1000+1):
@@ -105,7 +123,21 @@ def join(rows, server, receiver, client):
     return n
 
 
+def transitions(rows):
+    for old,cur in zip(rows,rows[1:]):
+        if (cur['flags']&32) and cur['seq']==((old['seq']+1)&0xffffffff):
+            yield old,cur
+
+
 def describe(rows):
+    pairs=list(transitions(rows))
+    for name,bit in (('regular',0),('render',1),('dirty check',1025)):
+        follow=[cur for prev,cur in pairs if (prev['flags']&1025)==bit]
+        if follow:
+            print('after',name,'n',len(follow),'replaced',sum(v['replaced'] for v in follow),
+                  'next gap P95 us',percentile([v['gapUs'] for v in follow]))
+    print('All adjacent pairs',len(pairs),'replaced',sum(v['replaced'] for _,v in pairs),
+          'gaps >=25001us',sum(v['gapUs']>25000 for _,v in pairs))
     for label in ('normal','handoff'):
         group=[r for r in rows if r['path']==label]
         clean=[r for r in group if r['flags']&2 and r['flags']&64 and not r['flags']&12]
@@ -139,7 +171,7 @@ def main():
     ap.add_argument('--csv')
     args=ap.parse_args()
     with open(args.server,encoding='utf-8',errors='replace') as f:
-        lines=[line for line in f if 'V10.37 RFB50 client=' in line and
+        lines=[line for line in f if is_trace(line) and
                ('phase=timing137 ' in line or 'phase=handoff136 ' in line)]
     ids={re.search(r'client=(\S+)',line)[1] for line in lines}
     if len(ids)>1 and not args.client:
@@ -149,6 +181,8 @@ def main():
         join(rows,args.server,args.receiver,last['client'])
     print('client',last['client'],'enabled',last['enabled'],'n',len(rows),
           'moved',last['movedTotal'],'matched',last['writtenTotal'])
+    if 'earlyMode' in last:
+        print('earlyMode',last['earlyMode'],'earlyMoved',last['earlyMoved'],'earlyWritten',last['earlyWritten'])
     describe(rows)
     if args.csv:
         with open(args.csv,'w',encoding='utf-8',newline='') as out:

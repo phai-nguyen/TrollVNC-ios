@@ -2,7 +2,7 @@ name: Build TrollVNC
 
 on:
   push:
-    branches: [main, release, ci/v10.37-frame-timing]
+    branches: [main, release, ci/v10.38-early-handoff]
   workflow_dispatch:
     inputs:
       is_managed:
@@ -132,8 +132,8 @@ jobs:
           cmake --build "$RUNNER_TEMP/vnc-host" --target vncserver --parallel 4
           c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-v137-trace.cpp -o "$RUNNER_TEMP/test-v137"
           "$RUNNER_TEMP/test-v137" | python3 tests/test-v137-analysis.py
-          for enabled in 0 1; do
-            c++ -std=c++17 -pthread -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -isystem VNCServerSource/include -isystem "$RUNNER_TEMP/vnc-host/include" -DTV136_HANDOFF=$enabled tests/test-v136-handoff.cpp -o "$RUNNER_TEMP/test-v136"
+          for flags in "-DTV136_HANDOFF=0" "-DTV138_EARLY=0" "-DTV138_EARLY=1"; do
+            c++ -std=c++17 -pthread -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -isystem VNCServerSource/include -isystem "$RUNNER_TEMP/vnc-host/include" "$flags" tests/test-v136-handoff.cpp -o "$RUNNER_TEMP/test-v136"
             "$RUNNER_TEMP/test-v136"
           done
           clang -Wall -Wextra -Werror -pthread -I VNCServerSource/include \
