@@ -14,6 +14,11 @@
 #define TVMT_TEST_EMBEDDED
 #include "test-multitouch.c"
 static unsigned touchPackets;
+static int offered140,body140;
+unsigned tv140WaitUs(rfbClientPtr c) { (void)c;return 0; }
+void tv140Timeout(rfbClientPtr c) { (void)c; }
+void tv140Offer(rfbClientPtr c,int offered) { (void)c;offered140=offered; }
+void tv140Stamp(rfbClientPtr c,int step) { (void)c;if (step==3) ++body140; }
 int tvmtReceive(rfbClientPtr c, const uint8_t packet[TVMTSize]) {
     TVMTFrame f;
     assert(c->state==RFB_NORMAL && !c->viewOnly);
@@ -356,7 +361,16 @@ int main(void) {
     assert(!touchPackets);
     client->viewOnly=FALSE;
     input(client,sockets[1],packet,sizeof(packet));
-    assert(touchPackets==1);
+    assert(touchPackets==1 && body140==2);
+    const uint8_t idleOffer[]={2,0,0,5,0,0,0,50,0xd4,0x56,0x57,0x32,
+        0xd4,0x53,0x52,0x31,0xd4,0x50,0x53,0x31,0xd4,0x49,0x44,0x31};
+    input(client,sockets[1],idleOffer,sizeof(idleOffer));
+    assert(offered140 && window.push.offered);
+    const uint8_t oldOffer[]={2,0,0,4,0,0,0,50,0xd4,0x56,0x57,0x32,
+        0xd4,0x53,0x52,0x31,0xd4,0x50,0x53,0x31};
+    input(client,sockets[1],oldOffer,sizeof(oldOffer));
+    assert(!offered140 && window.push.offered);
+    puts("PASS TVI1 offered only by new client, TVP1 preserved");
     pipeline(client, sockets[1]);
     frames = resets = 0;
     client->preferredEncoding = 50;

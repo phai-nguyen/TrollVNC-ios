@@ -32,9 +32,9 @@ def check(ok,why):
         raise ValueError(why)
 
 
-def join(server,receiver,client=None):
-    srv=list(records(server,'V10.39'))
-    rx=list(records(receiver,'v0.3.40'))
+def join(server,receiver,client=None,sv='V10.39',rv='v0.3.40'):
+    srv=list(records(server,sv))
+    rx=list(records(receiver,rv))
     ids={v['client'] for v in srv}
     if not client and len(ids)!=1:
         raise ValueError('need exactly one client, use --client from '+','.join(sorted(ids)))
@@ -114,12 +114,12 @@ def join(server,receiver,client=None):
     return rows,missing
 
 
-def session(lines,which):
+def session(lines,which,rv='v0.3.40'):
     groups=[]; part=[]
     for line in lines:
-        if 'v0.3.40 RFB50 phase=transport ' in line:
+        if rv+' RFB50 phase=transport ' in line:
             part=[]
-        if 'v0.3.40 RFB50 ' in line:
+        if rv+' RFB50 ' in line:
             part.append(line)
         if ' RFB ended ' in line:
             if part: groups.append(part)

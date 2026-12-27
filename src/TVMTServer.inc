@@ -22,6 +22,7 @@ extern "C" int tvmtReceive(rfbClientPtr cl,const uint8_t packet[TVMTSize]) {
     TVMTFrame next;
     if (!tvmtRead(packet,&next)) return 0;
     const auto arrived=tv115Now();
+    const bool down140=next.mask && !st->contact139.mask;
     TV139Motion event{};
     const bool eligible=!gViewOnly && !cl->viewOnly && !next.cancel &&
         next.width==gWidth && next.height==gHeight && tv114SingleViewer();
@@ -33,6 +34,7 @@ extern "C" int tvmtReceive(rfbClientPtr cl,const uint8_t packet[TVMTSize]) {
     if (!eligible || (next.mask && (next.mask & (next.mask-1)))) st->inbox139.put({});
     if (gViewOnly || cl->viewOnly || next.cancel ||
         next.width!=gWidth || next.height!=gHeight) {
+        st->idle140.row={};
         (void)tv139Visit(&st->contact139,&next,false,arrived,false,&event);
         tvmtRelease(st);
         return 1;
@@ -60,10 +62,13 @@ extern "C" int tvmtReceive(rfbClientPtr cl,const uint8_t packet[TVMTSize]) {
         [gen sendContactPoints:st->handPoints phases:phases];
         if (moved && st->armed139)
             st->inbox139.put({event,tv115Now(),gViewerEpoch.load()});
+        if (st->idle140.enabled)
+            st->idle140.contact(arrived,__atomic_load_n(&st->wire139,__ATOMIC_RELAXED),
+                st->contact139.serial,down140,moved,eligible && !(next.mask & (next.mask-1)));
         unsigned count=__builtin_popcount(next.mask);
         if (count>st->maxTouches) {
             st->maxTouches=count;
-            TVLog(@"V10.39 RFB phase=multitouch client=%s maxTouches=%u",st->clientId8,count);
+            TVLog(@"V10.40 RFB phase=multitouch client=%s maxTouches=%u",st->clientId8,count);
         }
         if (!st->hand.mask && next.mask) {
             st->h264DownNs=start;
@@ -75,5 +80,6 @@ extern "C" int tvmtReceive(rfbClientPtr cl,const uint8_t packet[TVMTSize]) {
         __atomic_fetch_add(&st->h264RemotePointer,1u,__ATOMIC_RELAXED);
         __atomic_fetch_add(&st->h264InputWorkNs,tv115Now()-start,__ATOMIC_RELAXED);
     }
+    if (!next.mask && st->idle140.row.down) tv140Log(st);
     return 1;
 }

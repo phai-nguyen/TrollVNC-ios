@@ -60,5 +60,5 @@ int main() {
         assert(!strcmp(tmp,line));
     });
     assert(!lines.used && read==(TV139_DEFER?10u:0u));
-    printf("PASS A11 V10.39 reporting=%d rotation expiry 8 samples + 50000 concurrent writes\n",TV139_DEFER);
+    printf("PASS A11 V10.40 reporting=%d rotation expiry 8 samples + 50000 concurrent writes\n",TV139_DEFER);
 }
