@@ -21,14 +21,29 @@ extern "C" int tvmtReceive(rfbClientPtr cl,const uint8_t packet[TVMTSize]) {
     if (!st || cl->state!=decltype(cl->state)::RFB_NORMAL || !st->lanPasswordOK) return 0;
     TVMTFrame next;
     if (!tvmtRead(packet,&next)) return 0;
+    const auto arrived=tv115Now();
+    TV139Motion event{};
+    const bool eligible=!gViewOnly && !cl->viewOnly && !next.cancel &&
+        next.width==gWidth && next.height==gHeight && tv114SingleViewer();
+    if (next.mask && !st->contact139.mask) {
+        const auto last=__atomic_load_n(&st->wire139,__ATOMIC_RELAXED);
+        st->armed139=last && arrived>=last && arrived-last>=100*tv139::ms;
+        st->inbox139.put({});
+    }
+    if (!eligible || (next.mask && (next.mask & (next.mask-1)))) st->inbox139.put({});
     if (gViewOnly || cl->viewOnly || next.cancel ||
         next.width!=gWidth || next.height!=gHeight) {
+        (void)tv139Visit(&st->contact139,&next,false,arrived,false,&event);
         tvmtRelease(st);
         return 1;
     }
     const uint64_t start=tv115Now();
     STHIDEventGenerator *gen=[STHIDEventGenerator sharedGenerator];
     @synchronized(gen) {
+        bool changed=false;
+        for (int i=0;i<TVMTCount;++i)
+            changed |= tvmtPhase(&st->hand,&next,i)==TVMTMove;
+        const bool moved=tv139Visit(&st->contact139,&next,changed,arrived,eligible,&event);
         if ((tvmtOwner && tvmtOwner!=st) || st->lastButtonMask ||
             (!tvmtOwner && cl->screen->pointerClient && cl->screen->pointerClient!=cl)) return 1;
         if (!next.mask && !st->hand.mask) return 1;
@@ -43,10 +58,12 @@ extern "C" int tvmtReceive(rfbClientPtr cl,const uint8_t packet[TVMTSize]) {
                 st->handPoints[i]=vncPointToDevicePoint(next.x[i],next.y[i]);
         }
         [gen sendContactPoints:st->handPoints phases:phases];
+        if (moved && st->armed139)
+            st->inbox139.put({event,tv115Now(),gViewerEpoch.load()});
         unsigned count=__builtin_popcount(next.mask);
         if (count>st->maxTouches) {
             st->maxTouches=count;
-            TVLog(@"V10.38 RFB phase=multitouch client=%s maxTouches=%u",st->clientId8,count);
+            TVLog(@"V10.39 RFB phase=multitouch client=%s maxTouches=%u",st->clientId8,count);
         }
         if (!st->hand.mask && next.mask) {
             st->h264DownNs=start;

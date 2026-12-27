@@ -2,7 +2,7 @@ name: Build TrollVNC
 
 on:
   push:
-    branches: [main, release, ci/v10.38-early-handoff]
+    branches: [main, release, ci/v10.39-motion]
   workflow_dispatch:
     inputs:
       is_managed:
@@ -89,6 +89,13 @@ jobs:
           ref: 722c7f8f448b606130b47b6b93ae52909e2d85df
           path: VNCServerSource
           persist-credentials: false
+      - name: Test first-motion timestamps and both report schedules
+        run: |
+          python3 tests/test-analyze139.py
+          for enabled in 0 1; do
+            c++ -std=c++20 -O2 -pthread -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -DTV139_DEFER=$enabled tests/test-v139.cpp -o "$RUNNER_TEMP/test-v139"
+            "$RUNNER_TEMP/test-v139"
+          done
       - name: Test bounded H.264 publishing and keyframe recovery
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror tests/test-h264-publish.cpp -o "$RUNNER_TEMP/test-h264-publish"

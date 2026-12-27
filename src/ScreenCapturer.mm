@@ -46,6 +46,7 @@ void CARenderServerRenderDisplay(kern_return_t a, CFStringRef b, IOSurfaceRef su
 #if defined(TV106_RFB_H264)
 extern bool tv122DirectCapture(void);
 extern void tv129CaptureTick(void);
+extern void tv139DisplayChanged(void);
 #include "TV138Capture.h"
 #endif
 
@@ -205,6 +206,7 @@ static CFIndex sDirtyFrameCount = 0;
 
     // Fast ~20ms, sRGB, while the image is GOOD. Recommended.
 #if defined(TV106_RFB_H264)
+    tv139DisplayChanged();
     const uint64_t renderStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 #endif
 #if defined(TV106_RFB_H264)

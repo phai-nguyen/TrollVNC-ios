@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Validate a complete V10.37 or V10.38 timing log, export sender timings in us, and
+"""Validate a complete V10.37 through V10.39 timing log, export sender timings in us, and
 optionally join periodic receiver samples (submit bounds in ms)."""
 import argparse
 import csv
@@ -15,7 +15,7 @@ FIELDS = ('seq flags readyUs publishWaitUs reserveUs wireUs encodeUs submitUs '
 
 
 def is_trace(line):
-    return 'V10.37 RFB50 client=' in line or 'V10.38 RFB50 client=' in line
+    return 'V10.39 RFB50 client=' in line or 'V10.37 RFB50 client=' in line or 'V10.38 RFB50 client=' in line
 
 
 def read(lines, client=None):
@@ -31,7 +31,7 @@ def read(lines, client=None):
             client = x['client']
         if x['client'] != client:
             continue
-        ver = 38 if 'V10.38 RFB50 client=' in line else 37
+        ver = 39 if "V10.39 RFB50 client=" in line else 38 if 'V10.38 RFB50 client=' in line else 37
         if version is not None and version != ver:
             raise ValueError('mixed versions')
         version = ver
@@ -47,7 +47,7 @@ def read(lines, client=None):
                     (previous and (x['enabled']!=previous[0] or
                                    any(a<b for a,b in zip(counts,previous[1]))))):
                 raise ValueError('bad handoff counters, order or age')
-            if version==38:
+            if version>=38:
                 m, em, ew = (int(x[k]) for k in ('earlyMode','earlyMoved','earlyWritten'))
                 if (not 0<=m<=int(x['enabled']) or (mode is not None and m!=mode)
                         or not 0<=ew<=em<=m*moved or ew>written or written-ew>moved-em
@@ -67,7 +67,7 @@ def read(lines, client=None):
                 raise ValueError('invalid timing row')
             row = dict(zip(FIELDS,fields))
             seq, f = row['seq'],row['flags']
-            if seq in seen or not 0<=f<(2048 if version==38 else 1024) or (f&1536 and not f&1):
+            if seq in seen or not 0<=f<(2048 if version>=38 else 1024) or (f&1536 and not f&1):
                 raise ValueError('ambiguous sequence or unknown flags')
             seen.add(seq)
             if (row['readyUs'] + row['publishWaitUs'] > row['reserveUs'] or
