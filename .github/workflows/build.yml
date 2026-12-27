@@ -2,7 +2,7 @@ name: Build TrollVNC
 
 on:
   push:
-    branches: [main, release, ci/v10.35-frame-probe]
+    branches: [main, release, ci/v10.36-bounded-handoff]
   workflow_dispatch:
     inputs:
       is_managed:
@@ -130,6 +130,10 @@ jobs:
             -DWITH_WEBSOCKETS=OFF -DWITH_SASL=OFF -DWITH_GCRYPT=OFF \
             -DWITH_SDL=OFF -DWITH_GTK=OFF -DWITH_SYSTEMD=OFF
           cmake --build "$RUNNER_TEMP/vnc-host" --target vncserver --parallel 4
+          for enabled in 0 1; do
+            c++ -std=c++17 -pthread -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -isystem VNCServerSource/include -isystem "$RUNNER_TEMP/vnc-host/include" -DTV136_HANDOFF=$enabled tests/test-v136-handoff.cpp -o "$RUNNER_TEMP/test-v136"
+            "$RUNNER_TEMP/test-v136"
+          done
           clang -Wall -Wextra -Werror -pthread -I VNCServerSource/include \
             -I "$RUNNER_TEMP/vnc-host/include" tests/test-rfb-h264-resize.c \
             "$RUNNER_TEMP/vnc-host/libvncserver.a" -o "$RUNNER_TEMP/test-rfb-h264-resize"

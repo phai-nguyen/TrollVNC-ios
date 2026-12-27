@@ -46,6 +46,8 @@ void CARenderServerRenderDisplay(kern_return_t a, CFStringRef b, IOSurfaceRef su
 #if defined(TV106_RFB_H264)
 extern bool tv122DirectCapture(void);
 extern void tv129CaptureTick(void);
+extern bool tv136BeginRender(void);
+extern void tv136EndRender(void);
 #endif
 
 @implementation ScreenCapturer {
@@ -205,7 +207,10 @@ static CFIndex sDirtyFrameCount = 0;
     // Both surfaces use identical BGRA and sRGB properties. The single
     // viewer Metal path finishes reading before this surface is reused.
     if (tv122DirectCapture()) {
+        // Only the screen surface is being written in this interval.
+        const bool lent=tv136BeginRender();
         CARenderServerRenderDisplay(0, CFSTR("LCD"), dstSurface, 0, 0);
+        if (lent) tv136EndRender();
         _lastRenderNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - renderStart;
         _lastTransferNs = 0;
         sDirtyFrameCount = dirtyFrameCount;

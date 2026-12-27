@@ -66,7 +66,13 @@ int tv111H264Defer(rfbClientPtr client) {
     return -1;
 }
 
-void tv129SenderReady(void) {}
+static int (*tv136LockSolo)(rfbClientPtr);
+static void (*tv136UnlockSolo)(void);
+void tv136InstallSolo(int (*take)(rfbClientPtr), void (*drop)(void)) {
+    tv136LockSolo=take;
+    tv136UnlockSolo=drop;
+}
+void tv136SenderReady(rfbClientPtr cl) { assert(cl); }
 
 void tv111SenderTiming(rfbClientPtr client, uint64_t deferNs, uint64_t lockNs) {
     (void)client;
@@ -333,6 +339,11 @@ int main(void) {
     testLANOffer(screen);
     rfbClientPtr client = rfbNewClient(screen, sockets[0]);
     assert(client);
+    assert(tv136LockSolo && tv136UnlockSolo);
+    assert(tv136LockSolo(client));
+    tv136UnlockSolo();
+    assert(tv136LockSolo(client));
+    tv136UnlockSolo();
     char protocol[sz_rfbProtocolVersionMsg];
     readBytes(sockets[1], protocol, sizeof(protocol));
     testMulti();
