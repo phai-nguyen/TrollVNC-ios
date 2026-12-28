@@ -54,14 +54,15 @@ def coherence(us):
     phases=[math.tau*(x%307200)/307200 for x in us]
     return round(math.hypot(sum(map(math.cos,phases)),sum(map(math.sin,phases)))/len(us),3)
 
-def analyze(server,rx,who=None):
-    ids={r['client'] for r in events(server,SV,'offer140') if r['enabled']==1}
+def analyze(server,rx,who=None,sv=SV):
+    trace.check(sv in (SV,"V10.41"),"unexpected server")
+    ids={r['client'] for r in events(server,sv,'offer140') if r['enabled']==1}
     if who is None:
         trace.check(len(ids)==1,'specify --client from '+', '.join(sorted(ids)))
         who=next(iter(ids))
     trace.check(who in ids,'no active offer140')
     def local(phase):
-        return [r for r in events(server,SV,phase) if r['client']==who]
+        return [r for r in events(server,sv,phase) if r['client']==who]
     screen=local('closed140')
     receiver=list(events(rx,RV,'closed140'))
     trace.check(len(receiver)==len(screen)==1,'need one closed session on both phones')
@@ -72,14 +73,14 @@ def analyze(server,rx,who=None):
     releases=lifts(rx)
     gesture_ids=[v['gesture140'] for v in moves.values()]
     trace.check(all(gesture_ids) and len(set(gesture_ids))==len(gesture_ids),'invalid gesture reference')
-    pairs,missing=trace.join(server,rx,who,SV,RV)
+    pairs,missing=trace.join(server,rx,who,sv,RV)
     pairs_by_move={}
     for row in pairs:
         pairs_by_move.setdefault(row['move'],{})[row['pos']]=row
     prior=total=0
     for n,item in sorted(touch.items()):
         ix=item['trial']
-        trace.check(prior<ix<=end['trials'] and item['arm']==int((ix-1)%4 in (1,2)),'invalid trial order or arm')
+        trace.check(prior<ix<=end['trials'] and item['arm']==(1 if sv=='V10.41' else int((ix-1)%4 in (1,2))),'invalid trial order or arm')
         trace.check(250000<=item['idleUs']<8000000 and item['sent']<=end['sent'] and
                     total<=item['sent']-item['pulses'] and (item['arm'] or not item['pulses']),'invalid pulse history')
         prior,total=ix,item['sent']

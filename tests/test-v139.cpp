@@ -23,7 +23,7 @@ int main() {
     assert(h.first(12,25)==13 && h.first(13,25)==13 && h.first(14,20)==0);
     for(unsigned i=30;i<70;++i) h.changed(i);
     assert(!h.first(12,25) && h.first(41,44)==41);
-    tv139::Mark m{ev,15,7};
+    tv139::Mark m{ev,15,7,0};
     tv139::Burst b{};
     assert(!b.take(m,7,2208,1242,14) && !b.take(m,8,2208,1242,17));
     assert(!b.take(m,7,1242,2208,17));
@@ -52,13 +52,13 @@ int main() {
     tv139::Lines lines{};
     volatile unsigned size=700; char longer[701]; memset(longer,'a',size); longer[size]=0;
     assert(!lines.add("%s",longer) && !lines.used);
-    for(unsigned i=0;i<10;++i) assert(lines.add("Mẫu %u",i)==bool(TV139_DEFER));
+    for(unsigned i=0;i<11;++i) assert(lines.add("Mẫu %u",i)==bool(TV139_DEFER));
     assert(!lines.add("n=%u",11u));
     unsigned read=0;
     lines.drain([&](const char *line) {
         char tmp[32];snprintf(tmp,sizeof(tmp),"Mẫu %u",read++);
         assert(!strcmp(tmp,line));
     });
-    assert(!lines.used && read==(TV139_DEFER?10u:0u));
-    printf("PASS A11 V10.40 reporting=%d rotation expiry 8 samples + 50000 concurrent writes\n",TV139_DEFER);
+    assert(!lines.used && read==(TV139_DEFER?11u:0u));
+    printf("PASS A11 V10.41 reporting=%d rotation expiry 8 samples + 50000 concurrent writes\n",TV139_DEFER);
 }

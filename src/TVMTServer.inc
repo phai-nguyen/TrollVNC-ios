@@ -60,15 +60,24 @@ extern "C" int tvmtReceive(rfbClientPtr cl,const uint8_t packet[TVMTSize]) {
                 st->handPoints[i]=vncPointToDevicePoint(next.x[i],next.y[i]);
         }
         [gen sendContactPoints:st->handPoints phases:phases];
-        if (moved && st->armed139)
-            st->inbox139.put({event,tv115Now(),gViewerEpoch.load()});
+        const auto dispatch141=moved && st->armed139 ? tv115Now() : 0;
         if (st->idle140.enabled)
             st->idle140.contact(arrived,__atomic_load_n(&st->wire139,__ATOMIC_RELAXED),
                 st->contact139.serial,down140,moved,eligible && !(next.mask & (next.mask-1)));
+        // Store only cumulative path length, never log touch coordinates.
+        auto &sample141=st->idle140.row;
+        if (sample141.down && next.mask && st->hand.mask==next.mask) {
+            const unsigned i=__builtin_ctz((unsigned)next.mask);
+            const int dx=(int)next.x[i]-st->hand.x[i], dy=(int)next.y[i]-st->hand.y[i];
+            const unsigned delta=(unsigned)((dx<0 ? -dx : dx)+(dy<0 ? -dy : dy));
+            if (delta<=UINT32_MAX-sample141.travel) sample141.travel+=delta;
+        }
+        if (dispatch141) st->inbox139.put({event,dispatch141,gViewerEpoch.load(),
+            sample141.move==event.move ? sample141.quality : 0u});
         unsigned count=__builtin_popcount(next.mask);
         if (count>st->maxTouches) {
             st->maxTouches=count;
-            TVLog(@"V10.40 RFB phase=multitouch client=%s maxTouches=%u",st->clientId8,count);
+            TVLog(@"V10.41 RFB phase=multitouch client=%s maxTouches=%u",st->clientId8,count);
         }
         if (!st->hand.mask && next.mask) {
             st->h264DownNs=start;

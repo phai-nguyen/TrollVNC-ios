@@ -13,6 +13,7 @@ constexpr uint64_t ms=1000000;
 struct Mark {
     TV139Motion event;
     uint64_t dispatched,epoch;
+    unsigned quality;
 };
 
 // No blocking and no client or surface retained by the capture queue.
@@ -70,10 +71,10 @@ struct Burst {
 // A bounded, thread-local staging area for the existing two-second report.
 // Fixed ASCII fields and Vietnamese UTF-8 titles only. Drain after handoff.
 struct Lines {
-    char row[10][640];
+    char row[11][640];
     unsigned used;
     template<class... Args> bool add(const char *fmt,Args... args) {
-        if (!TV139_DEFER || used>=10) return false;
+        if (!TV139_DEFER || used>=11) return false;
         const int n=snprintf(row[used],sizeof(row[used]),fmt,args...);
         if (n<0 || (size_t)n>=sizeof(row[used])) return false;
         ++used; return true;

@@ -29,15 +29,15 @@ struct Touch {
     uint64_t down,move,idleNs,downNs;
     unsigned trial,arm,sent,count,ago,misses;
     Detail first,second;
+    unsigned quality,travel,span;
 };
 struct Study {
     bool enabled,stopped;
     uint64_t begin,lastContact,ref,next,lastSent;
-    unsigned trials,count,sent,misses,errors;
+    unsigned trials,count,sent,misses,errors,qualityTrials;
     Read read;
     Touch row;
-    // A B B A balances drift over blocks. Only a new eligible down advances it.
-    static unsigned arm(unsigned n) { return ((n&3)==1 || (n&3)==2) ? 1u:0u; }
+    // Same bounded heartbeat for both key-frame arms. Keep the original limits.
     bool live(uint64_t now) const {
         return enabled && !stopped && begin && now>=begin && now-begin<duration && sent<budget;
     }
@@ -77,8 +77,8 @@ struct Study {
             row={};
             sync(wire);
             if (single && live(now) && wire && now>=ref && now-ref>=250*ms && now-ref<cap) {
-                row={serial,0,now-ref,now-begin,trials+1,arm(trials),sent,count,Read::us(lastSent,now),misses,
-                     Detail::from(read,now),{}};
+                row={serial,0,now-ref,now-begin,trials+1,1u,sent,count,Read::us(lastSent,now),misses,
+                     Detail::from(read,now),{},0,0,0};
                 ++trials;
             }
         }
@@ -86,7 +86,11 @@ struct Study {
         if (moved && row.down && !row.move) {
             row.move=serial;
             row.second=Detail::from(read,now);
+            if (row.idleNs>=1000*ms && row.idleNs<=7000*ms && live(now))
+                row.quality=++qualityTrials;
         }
+        if (row.down && now>=begin && now-begin>=row.downNs)
+            row.span=(unsigned)((now-begin-row.downNs)/1000);
         lastContact=now;
     }
 };
