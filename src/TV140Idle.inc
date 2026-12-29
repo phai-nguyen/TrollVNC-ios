@@ -9,7 +9,7 @@ extern "C" void tv140Offer(rfbClientPtr cl,int offered) {
         cl->preferredEncoding==50 && tvLANSocketOnWiFi(cl->sock);
     s->idle140.offer(ok,tv115Now());
     if (offered)
-        TVLog(@"V10.41 RFB50 client=%s phase=offer140 enabled=%d periodMs=50 idleMs=120 capMs=8000 durationMs=240000 budget=1800",s->clientId8,(int)ok);
+        TVLog(@"V10.42 RFB50 client=%s phase=offer140 enabled=%d periodMs=50 idleMs=120 capMs=8000 durationMs=240000 budget=1800",s->clientId8,(int)ok);
 }
 static bool tv140Allowed(rfbClientPtr cl,TVClientState *s) {
     return s && s->idle140.enabled && s->lanPasswordOK && cl->sock>=0 &&
@@ -77,7 +77,7 @@ extern "C" void tv140Timeout(rfbClientPtr cl) {
 static void tv140Log(TVClientState *s) {
     auto &t=s->idle140.row;
     if (!t.down) return;
-    TVLog(@"V10.41 RFB50 client=%s phase=idle140 down=%llu move=%llu trial=%u arm=%u idleUs=%llu rxDownUs=%llu pulses=%u sent=%u lastUs=%u skip=%u downWaitUs=%u downReadyUs=%u downTypeUs=%u downBodyUs=%u moveWaitUs=%u moveReadyUs=%u moveTypeUs=%u moveBodyUs=%u quality=%u travelPx=%u spanUs=%u",
+    TVLog(@"V10.42 RFB50 client=%s phase=idle140 down=%llu move=%llu trial=%u arm=%u idleUs=%llu rxDownUs=%llu pulses=%u sent=%u lastUs=%u skip=%u downWaitUs=%u downReadyUs=%u downTypeUs=%u downBodyUs=%u moveWaitUs=%u moveReadyUs=%u moveTypeUs=%u moveBodyUs=%u quality=%u travelPx=%u spanUs=%u",
         s->clientId8,(unsigned long long)t.down,(unsigned long long)t.move,t.trial,t.arm,
         t.idleNs/1000ULL,t.downNs/1000ULL,t.count,t.sent,t.ago,t.misses,
         t.first.wait,t.first.dispatch,t.first.type,t.first.body,

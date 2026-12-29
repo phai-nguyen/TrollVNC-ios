@@ -40,7 +40,7 @@ bool tvLabFramePair(void **a,void **b,size_t w,size_t h,size_t size) {
     labOwners[freeSlots[1]]=y;
     *a=x.contents;
     *b=y.contents;
-    TVLog(@"V10.41 RFB50 phase=mirrorPlan blit=%d shared=1 size=%zux%zu",(int)TV_MIRROR_BLIT,w,h);
+    TVLog(@"V10.42 RFB50 phase=mirrorPlan blit=%d shared=1 size=%zux%zu",(int)TV_MIRROR_BLIT,w,h);
     return true;
 }
 
@@ -77,7 +77,7 @@ static void labStats(bool gpu,bool shared,uint64_t start,uint64_t submit,uint64_
     sum.total+=finish-start;
     if (++sum.n==120) {
         const double k=sum.n*1000000.0;
-        TVLog(@"V10.41 RFB50 phase=mirrorLab gpu=%d shared=%d n=%u prepMs=%.3f commitWaitMs=%.3f lockMs=%.3f mirrorCpuMs=%.3f unlockMs=%.3f totalMs=%.3f",
+        TVLog(@"V10.42 RFB50 phase=mirrorLab gpu=%d shared=%d n=%u prepMs=%.3f commitWaitMs=%.3f lockMs=%.3f mirrorCpuMs=%.3f unlockMs=%.3f totalMs=%.3f",
               (int)gpu,(int)shared,sum.n,sum.prep/k,sum.wait/k,sum.lock/k,
               sum.copy/k,sum.unlock/k,sum.total/k);
         sum={};
@@ -104,7 +104,7 @@ static CVPixelBufferRef failMetal(const char *stage, NSInteger code) {
     // A background GPU denial, unsupported IOSurface or bad shader must
     // never stall an RFB session or cause repeated work on the main queue.
     disabled = true;
-    TVLog(@"V10.41 RFB50 phase=metal path=cpu stage=%s status=%ld",stage,(long)code);
+    TVLog(@"V10.42 RFB50 phase=metal path=cpu stage=%s status=%ld",stage,(long)code);
     if (pool) CVPixelBufferPoolRelease(pool);
     if (cache) CFRelease(cache);
     pool = NULL;
@@ -137,7 +137,7 @@ static void prepareMetal(void) {
                 device = d;
                 queue = commands;
                 pipeline = p;
-                TVLog(@"V10.41 RFB50 phase=metal stage=ready");
+                TVLog(@"V10.42 RFB50 phase=metal stage=ready");
             });
         }
     });
@@ -294,7 +294,7 @@ CVPixelBufferRef tv122MetalFrame(CVPixelBufferRef input, int q, size_t w, size_t
             if (parity) {
                 if (resultMirror==TVMirrorLab::Repaired) labNoBlit=true;
                 else if (index<4) labChecked[index]=true;
-                TVLog(@"V10.41 RFB50 phase=mirrorCheck equal=%d repaired=%d",
+                TVLog(@"V10.42 RFB50 phase=mirrorCheck equal=%d repaired=%d",
                       (int)!labNoBlit,(int)labNoBlit);
             }
         }
@@ -306,7 +306,7 @@ CVPixelBufferRef tv122MetalFrame(CVPixelBufferRef input, int q, size_t w, size_t
             return failMetal("verify",result);
         }
         if (verifiedTransform!=transform)
-            TVLog(@"V10.41 RFB50 phase=metal stage=verified size=%zux%zu rotation=%d samples=81 native=%d",
+            TVLog(@"V10.42 RFB50 phase=metal stage=verified size=%zux%zu rotation=%d samples=81 native=%d",
                 w,h,q,(int)full);
         verifiedTransform = transform;
         return out;

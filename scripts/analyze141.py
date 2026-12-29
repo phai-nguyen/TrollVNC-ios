@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""V10.41 + Receiver v0.3.41. Fixed heartbeat, ABBA periodic-key experiment."""
+"""V10.41 / V10.42 + Receiver v0.3.41. Fixed heartbeat, ABBA periodic-key experiment."""
 import argparse
 from statistics import median
 from collections import defaultdict
@@ -48,10 +48,10 @@ def extend(rows,frames,rx,shots=None):
         row['maxStep9to12Us']=max(gap for _,gap in extension) if len(extension)==4 else ''
         row['qp9to12']=med([v for v,_ in extension]) if len(extension)==4 and all(q>=0 for q,_ in extension) else ''
 
-def analyze(server,rx,client=None):
-    rows,frames,meta=idle.analyze(server,rx,client,SV)
+def analyze(server,rx,client=None,sv=SV):
+    rows,frames,meta=idle.analyze(server,rx,client,sv)
     def local(phase):
-        return [v for v in idle.events(server,SV,phase) if v['client']==meta['client']]
+        return [v for v in idle.events(server,sv,phase) if v['client']==meta['client']]
     shots=defaultdict(dict)
     latest=0
     for event in sorted(local('key141'),key=lambda v:v['frame']):
@@ -138,11 +138,12 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('server');p.add_argument('receiver');p.add_argument('--client')
     p.add_argument('--session',type=int,default=-1)
+    p.add_argument('--version',choices=[SV,'V10.42'],default=SV)
     for k in ['csv','frames','writer']: p.add_argument('--'+k)
     a=p.parse_args()
     try:
         with open(a.server,encoding='utf8',errors='replace') as s,open(a.receiver,encoding='utf8',errors='replace') as f:
-            result,frames,meta,log=analyze(list(s),session(f,a.session,idle.RV),a.client)
+            result,frames,meta,log=analyze(list(s),session(f,a.session,idle.RV),a.client,a.version)
         print(meta);report(result)
         idle.save(result,a.csv);idle.save(frames,a.frames)
         if log:idle.save(log,a.writer)

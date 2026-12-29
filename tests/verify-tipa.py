@@ -82,22 +82,23 @@ def verify(path):
         errors = verify_bundle(archive, app)
         if any("TV128Audio.appex" in name for name in archive.namelist()):
             raise ValueError("Unexpected legacy broadcast extension")
-        if plistlib.loads(archive.read(app+'Info.plist'))['CFBundleShortVersionString'] != "10.41":
+        if plistlib.loads(archive.read(app+'Info.plist'))['CFBundleShortVersionString'] != "10.42":
             raise ValueError("Wrong Server version")
         server = archive.read(app+'trollvncserver')
-        for marker in (b'V10.41 RFB50 phase=mirrorCheck', b'V10.41 RFB50 phase=mirrorLab', b'V10.41 RFB50 phase=queueGuard',
-                       b'V10.41 RFB50 phase=service135', b'V10.41 RFB50 phase=shadow135',
+        for marker in (b'V10.42 RFB50 phase=mirrorCheck', b'V10.42 RFB50 phase=mirrorLab', b'V10.42 RFB50 phase=queueGuard',
+                       b'V10.42 RFB50 phase=service135', b'V10.42 RFB50 phase=shadow135',
+                       b'phase=onset142', b'phase=probe142', b'firstDelayNs=', b'discardNs=',
                        b'phase=key141', b'phase=idle140', b'phase=offer140', b'phase=closed140', b'phase=motion139', b'phase=echo139', b'earlyMode=', b'earlyWritten=', b'before19=', b'phase=timing137', b'phase=handoff136', b'movedTotal=', b'writtenTotal=', b'capWireP95Ms=',
                        b'maxHoldMs=', b'submitMs=', b'finishMs=', b'fast19=', b'slow19='):
             if marker not in server:
-                raise ValueError("Missing V10.41 server code: " + marker.decode())
+                raise ValueError("Missing V10.42 server code: " + marker.decode())
         prefs = plistlib.loads(archive.read(app+'TrollVNCPrefs.bundle/Root.plist'))
         modes = [p for p in prefs['items'] if p.get('key') == 'H264NativeMode']
         if len(modes) != 1 or modes[0].get('default') != 1 or modes[0].get('validValues') != [0,1,2]:
             raise ValueError("Expected B by default and selectable A/B/C")
     if errors:
         raise SystemExit("Resource seal mismatch:\n" + "\n".join(sorted(errors)))
-    print("PASS final TrollVNC V10.41 Info.plist and resource seals")
+    print("PASS final TrollVNC V10.42 Info.plist and resource seals")
 
 
 if __name__ == '__main__':

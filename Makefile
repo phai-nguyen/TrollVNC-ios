@@ -74,7 +74,7 @@ trollvncserver_LIBRARIES += sasl2
 trollvncserver_LIBRARIES += ssl
 ifneq ($(TV106_VNCSERVER_ARCHIVE),)
 trollvncserver_CFLAGS += -DTV106_RFB_H264=1
-# V10.41 landscape mirror. 0 = CPU mirror control, 1 = Metal blit. Both keep the same layout.
+# V10.42 landscape mirror. 0 = CPU mirror control, 1 = Metal blit. Both keep the same layout.
 TV_MIRROR_BLIT ?= 1
 # Set to 0 for the V10.35 scheduling control with the same diagnostics.
 TV136_HANDOFF ?= 1
@@ -82,6 +82,9 @@ TV136_HANDOFF ?= 1
 TV138_EARLY ?= 1
 # Set to 0 to compare in-lock reports with post-unlock logging.
 TV139_DEFER ?= 1
+# Only observe capture ticks and discarded offers. No changes to the writer.
+TV142_SHADOW ?= 1
+trollvncserver_CFLAGS += -DTV142_SHADOW=$(TV142_SHADOW)
 trollvncserver_CFLAGS += -DTV139_DEFER=$(TV139_DEFER)
 trollvncserver_CFLAGS += -DTV138_EARLY=$(TV138_EARLY)
 trollvncserver_CFLAGS += -DTV136_HANDOFF=$(TV136_HANDOFF)

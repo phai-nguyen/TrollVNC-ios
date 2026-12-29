@@ -55,7 +55,7 @@ def coherence(us):
     return round(math.hypot(sum(map(math.cos,phases)),sum(map(math.sin,phases)))/len(us),3)
 
 def analyze(server,rx,who=None,sv=SV):
-    trace.check(sv in (SV,"V10.41"),"unexpected server")
+    trace.check(sv in (SV,"V10.41","V10.42"),"unexpected server")
     ids={r['client'] for r in events(server,sv,'offer140') if r['enabled']==1}
     if who is None:
         trace.check(len(ids)==1,'specify --client from '+', '.join(sorted(ids)))
@@ -80,7 +80,7 @@ def analyze(server,rx,who=None,sv=SV):
     prior=total=0
     for n,item in sorted(touch.items()):
         ix=item['trial']
-        trace.check(prior<ix<=end['trials'] and item['arm']==(1 if sv=='V10.41' else int((ix-1)%4 in (1,2))),'invalid trial order or arm')
+        trace.check(prior<ix<=end['trials'] and item['arm']==(1 if sv in ('V10.41','V10.42') else int((ix-1)%4 in (1,2))),'invalid trial order or arm')
         trace.check(250000<=item['idleUs']<8000000 and item['sent']<=end['sent'] and
                     total<=item['sent']-item['pulses'] and (item['arm'] or not item['pulses']),'invalid pulse history')
         prior,total=ix,item['sent']

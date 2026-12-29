@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Validate a complete V10.37 through V10.41 timing log, export sender timings in us, and
+"""Validate a complete V10.37 through V10.42 timing log, export sender timings in us, and
 optionally join periodic receiver samples (submit bounds in ms)."""
 import argparse
 import csv
@@ -15,7 +15,7 @@ FIELDS = ('seq flags readyUs publishWaitUs reserveUs wireUs encodeUs submitUs '
 
 
 def is_trace(line):
-    return 'V10.41 RFB50 client=' in line or 'V10.40 RFB50 client=' in line or 'V10.39 RFB50 client=' in line or 'V10.37 RFB50 client=' in line or 'V10.38 RFB50 client=' in line
+    return 'V10.42 RFB50 client=' in line or 'V10.41 RFB50 client=' in line or 'V10.40 RFB50 client=' in line or 'V10.39 RFB50 client=' in line or 'V10.37 RFB50 client=' in line or 'V10.38 RFB50 client=' in line
 
 
 def read(lines, client=None):
@@ -31,7 +31,7 @@ def read(lines, client=None):
             client = x['client']
         if x['client'] != client:
             continue
-        ver = 41 if "V10.41 RFB50 client=" in line else 40 if "V10.40 RFB50 client=" in line else 39 if "V10.39 RFB50 client=" in line else 38 if 'V10.38 RFB50 client=' in line else 37
+        ver = 42 if "V10.42 RFB50 client=" in line else 41 if "V10.41 RFB50 client=" in line else 40 if "V10.40 RFB50 client=" in line else 39 if "V10.39 RFB50 client=" in line else 38 if 'V10.38 RFB50 client=' in line else 37
         if version is not None and version != ver:
             raise ValueError('mixed versions')
         version = ver
