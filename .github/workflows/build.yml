@@ -245,7 +245,12 @@ jobs:
                 "$release_url/ldid_macosx_arm64" -o "$signing_bin/ldid"; then
               xcrun lipo "$signing_bin/ldid" -verify_arch arm64
             else
-              curl -fsSL --retry 3 --max-time 90 "$release_url/ldid_macosx_x86_64" -o "$signing_bin/ldid"
+              # Same Procursus v2.1.5-procursus7 asset as the V10.40 Intel build.
+              if ! curl -fsSL --retry 3 --max-time 90 "$release_url/ldid_macosx_x86_64" -o "$signing_bin/ldid"; then
+                curl -fsSL --retry 3 --max-time 90 -H 'Accept: application/octet-stream' \
+                  'https://api.github.com/repos/ProcursusTeam/ldid/releases/assets/92097587' -o "$signing_bin/ldid"
+              fi
+              echo "9d46e0feedf96e399edfca09872802ba21e729f79c01927ad25ea2b0a35bca23  $signing_bin/ldid" | shasum -a 256 -c -
               xcrun lipo "$signing_bin/ldid" -verify_arch x86_64
             fi
             chmod 755 "$signing_bin/ldid"
