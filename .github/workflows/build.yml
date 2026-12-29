@@ -159,7 +159,7 @@ jobs:
 
   build:
     needs: [test-rfb-resize, test-scale-arm64]
-    runs-on: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/v10.41-key' || github.ref == 'refs/heads/ci/v10.42-a11-probes') && 'macos-15' || 'macos-15-intel' }}
+    runs-on: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/v10.41-key') && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 90
     defaults:
       run:
