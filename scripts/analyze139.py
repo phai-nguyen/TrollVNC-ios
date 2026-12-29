@@ -32,14 +32,14 @@ def check(ok,why):
         raise ValueError(why)
 
 
-def join(server,receiver,client=None,sv='V10.39',rv='v0.3.40'):
+def join(server,receiver,client=None,sv='V10.39',rv='v0.3.40', input_only=False):
     srv=list(records(server,sv))
     rx=list(records(receiver,rv))
     ids={v['client'] for v in srv}
     if not client and len(ids)!=1:
         raise ValueError('need exactly one client, use --client from '+','.join(sorted(ids)))
     who=client or next(iter(ids))
-    check(who in ids,'unknown client')
+    check(who in ids or (input_only and client),'unknown client')
     # A Receiver export may contain several connections. Never join across a close.
     sends={}; echoes={}; moves={}; shown={}; live=set()
     for x in srv+rx:
@@ -110,7 +110,7 @@ def join(server,receiver,client=None,sv='V10.39',rv='v0.3.40'):
                 writeUs=a['writeUs'],holdUs=a['holdUs'],bodyUs=z['bodyUs'],decodeUs=z['decodeUs'],
                 moveToSubmitUs=d['queueUs']+z['showUs'],submitStepUs=gap,
                 replaced=repl,unchanged=unchanged,bytes=a['bytes'],idr=a['idr'],firstSliceQP=z['qp']))
-    check(rows,'no valid pairs; check versions, session and idle threshold')
+    check(rows or (input_only and moves),'no valid pairs; check versions, session and idle threshold')
     return rows,missing
 
 

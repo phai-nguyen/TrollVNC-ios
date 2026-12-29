@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""V10.41 / V10.42 + Receiver v0.3.41. Fixed heartbeat, ABBA periodic-key experiment."""
+"""V10.41 through V10.43 + Receiver v0.3.41. ABBA periodic-key experiment."""
 import argparse
 from statistics import median
 from collections import defaultdict
@@ -123,6 +123,13 @@ def analyze(server,rx,client=None,sv=SV):
     return rows,frames,meta,[e for q in sorted(shots) for _,e in sorted(shots[q].items())]
 
 def report(rows):
+    if rows and 'idleBand' in rows[0]:
+        for band,after in sorted({(r['idleBand'],r['past1800']) for r in rows}):
+            batch=[r for r in rows if r['idleBand']==band and r['past1800']==after]
+            print(band,'seen >=1800',after,'n',len(batch),'confirmed',sum(r['confirmed']==1 for r in batch),
+                  'no frame before next down',sum(r['receivedBeforeNextDown']==0 for r in batch),
+                  'missing first',sum(r['moveToSubmitUs']=='' for r in batch),
+                  'median move to submit (us)',med([r['moveToSubmitUs'] for r in batch]))
     for size in sorted({x['size'] for x in rows}):
         for arm in 'AB':
             group=[r for r in rows if r['primary'] and r['size']==size and r['arm']==arm]
@@ -138,7 +145,7 @@ if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('server');p.add_argument('receiver');p.add_argument('--client')
     p.add_argument('--session',type=int,default=-1)
-    p.add_argument('--version',choices=[SV,'V10.42'],default=SV)
+    p.add_argument('--version',choices=[SV,'V10.42','V10.43'],default=SV)
     for k in ['csv','frames','writer']: p.add_argument('--'+k)
     a=p.parse_args()
     try:

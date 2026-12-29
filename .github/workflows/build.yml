@@ -2,7 +2,7 @@ name: Build TrollVNC
 
 on:
   push:
-    branches: [main, release, ci/v10.41-key, ci/v10.42-a11-probes]
+    branches: [main, release, ci/v10.41-key, ci/v10.42-a11-probes, ci/v10.43-idle-renew]
   workflow_dispatch:
     inputs:
       is_managed:
@@ -95,6 +95,9 @@ jobs:
           python3 tests/test-analyze140.py
           python3 tests/test-analyze141.py
           python3 tests/test-analyze142.py
+          python3 tests/test-analyze143.py
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-v143.cpp -o "$RUNNER_TEMP/test-v143"
+          "$RUNNER_TEMP/test-v143"
           c++ -std=c++20 -pthread -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-v142.cpp -o "$RUNNER_TEMP/test-v142"
           "$RUNNER_TEMP/test-v142"
           c++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-v141.cpp -o "$RUNNER_TEMP/test-v141"

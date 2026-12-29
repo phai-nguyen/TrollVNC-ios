@@ -55,7 +55,7 @@ def coherence(us):
     return round(math.hypot(sum(map(math.cos,phases)),sum(map(math.sin,phases)))/len(us),3)
 
 def analyze(server,rx,who=None,sv=SV):
-    trace.check(sv in (SV,"V10.41","V10.42"),"unexpected server")
+    trace.check(sv in (SV,"V10.41","V10.42","V10.43"),"unexpected server")
     ids={r['client'] for r in events(server,sv,'offer140') if r['enabled']==1}
     if who is None:
         trace.check(len(ids)==1,'specify --client from '+', '.join(sorted(ids)))
@@ -67,21 +67,42 @@ def analyze(server,rx,who=None,sv=SV):
     receiver=list(events(rx,RV,'closed140'))
     trace.check(len(receiver)==len(screen)==1,'need one closed session on both phones')
     end=screen[0]
-    trace.check(receiver[0]['offered']==1 and receiver[0]['seen']<=end['sent']<=1800,'pulse totals impossible')
+    renewal=sv=='V10.43'
+    limit=1800
+    if renewal:
+        trace.check(any(o['enabled'] and o['renewOnDown']==1 and o['capMs']==12000
+                        for o in local('offer140')),'missing renewal policy')
+        limit=min((1+end['renewals'])*1800,1+end['elapsedMs']//50)
+        trace.check(end['trials']<=end['renewals'] and end['tailSent']<=end['sent']<=end['attempts'],
+                    'inconsistent window totals')
+    trace.check(receiver[0]['offered']==1 and receiver[0]['seen']<=end['sent']<=limit,'pulse totals impossible')
     touch=bydown(local('idle140'))
     moves=bydown(events(rx,RV,'move139'))
     releases=lifts(rx)
     gesture_ids=[v['gesture140'] for v in moves.values()]
     trace.check(all(gesture_ids) and len(set(gesture_ids))==len(gesture_ids),'invalid gesture reference')
-    pairs,missing=trace.join(server,rx,who,sv,RV)
+    input_only=renewal and any(n in touch and touch[n]['move']==e['move'] for n,e in moves.items())
+    pairs,missing=trace.join(server,rx,who,sv,RV,input_only=input_only)
+    downs={}
+    if renewal:
+        for line in rx:
+            if RV+' RFB50 phase=gesture ' not in line or ' event=down ' not in line:continue
+            e=dict(re.findall(r'(\w+)=(\S+)',line))
+            g=int(e['gesture'])
+            trace.check(g not in downs,'duplicate down')
+            downs[g]=int(e['frame'])
     pairs_by_move={}
     for row in pairs:
         pairs_by_move.setdefault(row['move'],{})[row['pos']]=row
     prior=total=0
     for n,item in sorted(touch.items()):
         ix=item['trial']
-        trace.check(prior<ix<=end['trials'] and item['arm']==(1 if sv in ('V10.41','V10.42') else int((ix-1)%4 in (1,2))),'invalid trial order or arm')
-        trace.check(250000<=item['idleUs']<8000000 and item['sent']<=end['sent'] and
+        trace.check(prior<ix<=end['trials'] and item['arm']==(1 if sv in ('V10.41','V10.42','V10.43') else int((ix-1)%4 in (1,2))),'invalid trial order or arm')
+        if renewal:
+            trace.check(item['idleUs']<=item['wireIdleUs'] and item['wasLive'] in (0,1) and
+                        (not item['move'] or (n<item['move'] and item['rxMoveUs']<=item['spanUs'])) and
+                        (not item['up'] or item['up']>max(n,item['move'])),'invalid touch timing')
+        trace.check((renewal or 250000<=item['idleUs']<8000000) and item['sent']<=end['sent'] and
                     total<=item['sent']-item['pulses'] and (item['arm'] or not item['pulses']),'invalid pulse history')
         prior,total=ix,item['sent']
     trials=[]
@@ -116,6 +137,15 @@ def analyze(server,rx,who=None,sv=SV):
             for k in ('rxDownUs','pulses','sent','lastUs','skip','downWaitUs','downReadyUs','downTypeUs','downBodyUs',
                       'moveWaitUs','moveReadyUs','moveTypeUs','moveBodyUs'):
                 row[k]='' if t[k]==UNKNOWN else t[k]
+        if renewal:
+            g=evt['gesture140']
+            received=downs[g+1]-downs[g] if g in downs and g+1 in downs else ''
+            trace.check(received=='' or received>=0,'frame count regressed')
+            row.update(receivedBeforeNextDown=received,
+                idleBand='under8' if evt['idleUs']<8000000 else ('8to12' if evt['idleUs']<12000000 else '12plus'),
+                past1800=int(evt['seen140']>=1800),past240s=int(evt['txDownUs']>=240000000))
+            for k in ('up','wireIdleUs','rxMoveUs','wasLive'):
+                row[k]='' if not t or t[k]==UNKNOWN else t[k]
         flags=[]
         if not t: flags.append('unassigned')
         if not row['inside']: flags.append('outside')
@@ -126,9 +156,15 @@ def analyze(server,rx,who=None,sv=SV):
         if len(slots)<8: flags.append('incomplete')
         row['reason']='|'.join(flags)
         trials.append(row)
-    return trials,pairs,dict(client=who,assigned=end['trials'],logged=len(touch),
+    result=dict(client=who,assigned=end['trials'],logged=len(touch),
         trials_without_rx=len(set(touch)-set(moves)),rx_moves=len(moves),
         missing_positions=len(missing),sent=end['sent'],seen=receiver[0]['seen'],errors=end['errors'])
+
+    if renewal:
+        result.update({k:end[k] for k in ('attempts','tailSent','renewals','elapsedMs')})
+        result['noFrameBeforeNextDown']=sum(r['receivedBeforeNextDown']==0 for r in trials)
+        result['missingNextDown']=sum(r['receivedBeforeNextDown']=='' for r in trials)
+    return trials,pairs,result
 
 def summarize(rows):
     # Keep assigned failures in the primary comparison. The confirmed-only

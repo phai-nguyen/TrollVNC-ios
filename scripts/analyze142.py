@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Read V10.42 onset and discard timings on the sender clock, one client at a time."""
+"""Read V10.42/V10.43 onset and discard timings on the sender clock, one client at a time."""
 import argparse
 import csv
 import re
 from pathlib import Path
 from analyze137 import read
 
-SV='V10.42 RFB50 client='
+SV=re.compile(r'V10\.(42|43) RFB50 client=(\S+)')
 
 def check(ok,msg):
     if not ok:
@@ -15,14 +15,18 @@ def check(ok,msg):
 
 def analyze(lines, client=None):
     groups={}
+    versions={}
     for line in lines:
-        if SV not in line: continue
-        who=line.split(SV,1)[1].split()[0]
+        m=SV.search(line)
+        if not m:continue
+        version,who=m.groups()
+        versions.setdefault(who,set()).add(version)
         groups.setdefault(who,[]).append(line)
     if client is None:
-        check(len(groups)==1,'select one V10.42 client with --client')
+        check(len(groups)==1,'select one V10.42/V10.43 client with --client')
         client=next(iter(groups))
-    check(client in groups,'unknown V10.42 client')
+    check(client in groups,'unknown V10.42/V10.43 client')
+    check(len(versions[client])==1,'mixed versions')
     session=groups[client]
     motion,starts,losses={},{},{}
     for line in session:

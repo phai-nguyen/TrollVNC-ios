@@ -15,7 +15,7 @@ int main() {
     auto emit=[&](unsigned n,const char *s) {
         assert(n && std::strlen(s)<sizeof(b.bytes));
         count+=n;
-        printf("V10.42 RFB50 client=abc phase=timing137 n=%u us=%s\n",n,s);
+        printf("V10.43 RFB50 client=abc phase=timing137 n=%u us=%s\n",n,s);
     };
     for (unsigned i=1;i<=240;i++) {
         const unsigned f=flags(i%3==0,true,false,false,33000000ULL+i%2,true,true,
@@ -26,7 +26,7 @@ int main() {
     }
     b.flush(emit); b.flush(emit);
     assert(count==240);
-    puts("V10.42 RFB50 client=abc phase=handoff136 enabled=1 limitMs=19 movedTotal=80 writtenTotal=80 maxAgeMs=18.999 olderTotal=0 samplesTotal=240 capWireP95Ms=34 over33Total=120 earlyMode=1 earlyMoved=20 earlyWritten=20 final=1");
+    puts("V10.43 RFB50 client=abc phase=handoff136 enabled=1 limitMs=19 movedTotal=80 writtenTotal=80 maxAgeMs=18.999 olderTotal=0 samplesTotal=240 capWireP95Ms=34 over33Total=120 earlyMode=1 earlyMoved=20 earlyWritten=20 final=1");
     count=0;
     auto extremes=[&](unsigned n,const char *s) {count+=n;assert(std::strlen(s)<768);};
     for(unsigned i=0;i<1000;i++) {

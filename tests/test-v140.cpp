@@ -53,7 +53,8 @@ static void trials() {
     assert(!s.due(t+171*ms,t+169*ms,false));
     assert(!s.timeout(t+169*ms+cap,t+169*ms,false));
     s.contact(t+cap,t,1,true,false,true);
-    assert(!s.row.down);
+    assert(s.row.down==1 && s.row.idleNs==cap);
+    s={}; s.offer(true,t);
     unsigned expected[]={1,1,1,1,1,1,1,1};
     for(unsigned i=0;i<8;++i) {
         auto stamp=t+cap+(i+1)*3000*ms;
@@ -77,17 +78,17 @@ static void trials() {
         a.contact(n+ms,n-gap*ms,91,false,true,true);
         assert(a.row.quality==(unsigned)(gap>=1000 && gap<=7000));
     }
-    assert(!s.live(t+duration));
+    assert(!s.live(s.window+duration));
     s.sent=budget-1;
-    s.record(1,t+ms);
-    assert(!s.live(t+ms));
+    s.record(1,s.window+ms);
+    assert(!s.live(s.window+ms));
     s.offer(false,t+ms);s.offer(true,t+2*ms);
     assert(s.stopped && s.sent==budget);
     Study z{};
     z.offer(true,t);
     z.record(-1,t+ms);
     assert(!z.live(t+2*ms) && z.errors==1);
-    puts("PASS 120/50 ms, 8 s, 240 s, equal pulse, touch exclusion, stamps, no restart, 1800 cap");
+    puts("PASS 120/50 ms, 12 s, renewable 240 s, equal pulse, touch exclusion, stamps, no restart, 1800 cap");
 }
 
 int main() {

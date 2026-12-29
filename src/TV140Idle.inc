@@ -1,15 +1,40 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Only a password-authenticated, local, direct TCP viewer explicitly offering
 // TVI1 with TVP1. No application data and no additional framebuffer request.
+#ifdef __OBJC__
+// Sample on the main queue, outside the packet/encoder path. The client
+// may already be gone when this runs. Capture only its short ID by value.
+static void tv143Power(const char *identifier,bool opening) {
+    NSString *token=[NSString stringWithUTF8String:identifier];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static unsigned observers=0;
+        static BOOL restore=NO;
+        UIDevice *device=[UIDevice currentDevice];
+        if (opening && observers++==0) {
+            restore=!device.batteryMonitoringEnabled;
+            if (restore) device.batteryMonitoringEnabled=YES;
+        }
+        const float fraction=device.batteryLevel;
+        const int pct=(fraction>=0 && fraction<=1) ? (int)(fraction*100+0.5f) : -1;
+        TVLog(@"V10.43 RFB50 client=%@ phase=power143 opening=%d percent=%d state=%ld lowPower=%d thermal=%ld",
+              token,(int)opening,pct,(long)device.batteryState,
+              (int)[NSProcessInfo processInfo].lowPowerModeEnabled,(long)[NSProcessInfo processInfo].thermalState);
+        if (!opening && observers && --observers==0 && restore) device.batteryMonitoringEnabled=NO;
+    });
+}
+#endif
 extern "C" void tv140Offer(rfbClientPtr cl,int offered) {
     auto *s=tvGetClientState(cl);
     if (!s) return;
     const bool ok=offered && s->lanPasswordOK && !cl->viewOnly && !gViewOnly &&
         !cl->reverseConnection && !cl->sslctx && !cl->wsctx && cl->sock>=0 &&
         cl->preferredEncoding==50 && tvLANSocketOnWiFi(cl->sock);
+#ifdef __OBJC__
+    if (ok && !s->idle140.begin) tv143Power(s->clientId8,true);
+#endif
     s->idle140.offer(ok,tv115Now());
     if (offered)
-        TVLog(@"V10.42 RFB50 client=%s phase=offer140 enabled=%d periodMs=50 idleMs=120 capMs=8000 durationMs=240000 budget=1800",s->clientId8,(int)ok);
+        TVLog(@"V10.43 RFB50 client=%s phase=offer140 enabled=%d periodMs=50 idleMs=120 capMs=12000 durationMs=240000 budget=1800 renewOnDown=1",s->clientId8,(int)ok);
 }
 static bool tv140Allowed(rfbClientPtr cl,TVClientState *s) {
     return s && s->idle140.enabled && s->lanPasswordOK && cl->sock>=0 &&
@@ -77,10 +102,11 @@ extern "C" void tv140Timeout(rfbClientPtr cl) {
 static void tv140Log(TVClientState *s) {
     auto &t=s->idle140.row;
     if (!t.down) return;
-    TVLog(@"V10.42 RFB50 client=%s phase=idle140 down=%llu move=%llu trial=%u arm=%u idleUs=%llu rxDownUs=%llu pulses=%u sent=%u lastUs=%u skip=%u downWaitUs=%u downReadyUs=%u downTypeUs=%u downBodyUs=%u moveWaitUs=%u moveReadyUs=%u moveTypeUs=%u moveBodyUs=%u quality=%u travelPx=%u spanUs=%u",
+    TVLog(@"V10.43 RFB50 client=%s phase=idle140 down=%llu move=%llu trial=%u arm=%u idleUs=%llu rxDownUs=%llu pulses=%u sent=%u lastUs=%u skip=%u downWaitUs=%u downReadyUs=%u downTypeUs=%u downBodyUs=%u moveWaitUs=%u moveReadyUs=%u moveTypeUs=%u moveBodyUs=%u quality=%u travelPx=%u spanUs=%u up=%llu wireIdleUs=%llu rxMoveUs=%u wasLive=%u",
         s->clientId8,(unsigned long long)t.down,(unsigned long long)t.move,t.trial,t.arm,
         t.idleNs/1000ULL,t.downNs/1000ULL,t.count,t.sent,t.ago,t.misses,
         t.first.wait,t.first.dispatch,t.first.type,t.first.body,
-        t.second.wait,t.second.dispatch,t.second.type,t.second.body,t.quality,t.travel,t.span);
+        t.second.wait,t.second.dispatch,t.second.type,t.second.body,t.quality,t.travel,t.span,
+        (unsigned long long)t.up,t.wireIdleNs/1000ULL,t.rxMoveUs,t.wasLive);
     t={};
 }
